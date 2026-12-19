@@ -1330,8 +1330,8 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
   }
   check(`all ${ids.length} models render with sane undo state`, broken.length === 0, broken.join("; "));
   check(
-    "the promptless models are the seven expected",
-    promptless.join(",") === "p-image-rmbg,p-try-on-glasses,p-image-upscale,p-image-trainer,p-image-edit-trainer,p-video-upscale,p-video-2-pro-lipsync",
+    "the promptless models are the four expected",
+    promptless.join(",") === "p-image-rmbg,p-image-upscale,p-video-upscale,p-video-2-pro-lipsync",
     promptless.join(",")
   );
   await page.close();
@@ -1702,6 +1702,7 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
         other: t({ status: "failed", message: "Prediction failed", error: "CUDA out of memory", moderation: null, status_code: 500 }),
         validation: t({ message: "property input validation failed: additional properties forbidden, found zz_probe" }, 400),
         createBlock: t({ status: "failed", message: "Prediction failed", error: "Blocked.", moderation: { blocked: true, categories: ["violence"], can_disable: true, message: "Blocked by the safety filter (violence)." } }, 422),
+        withdrawn: t({ error: "Missing or unsupported model", message: "The 'Model' header is required and must be one of the supported models.", supported_models: ["p-image"] }, 400),
       };
     },
     { copyrightBlock, moderationDown }
@@ -1717,6 +1718,7 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
   check("any other failure reads as before", texts.other.text.includes("CUDA out of memory") && !texts.other.text.startsWith("Blocked") && !texts.other.retry, j("other"));
   check("a validation refusal reads exactly as before", texts.validation.text === "property input validation failed: additional properties forbidden, found zz_probe", j("validation"));
   check("a block refused at create, with no status_code, is still read as a block", texts.createBlock.text.startsWith("Blocked by Pruna's content moderation (violence)."), j("createBlock"));
+  check("a model Pruna has withdrawn says so, not that a header is missing", texts.withdrawn.text.startsWith("Pruna no longer serves this model") && !texts.withdrawn.text.includes("header") && !texts.withdrawn.retry, j("withdrawn"));
 
   // Played back through the status check: a block ends the run, unsent again.
   const jobCount = async () => (await (await page.request.get(BASE + "__jobs")).json()).jobCount;
@@ -2694,6 +2696,26 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
   const sent = await (await page.request.get(BASE + "__generate")).json();
   check("Turbo off is still sent where the provider would default it on", sent.input && sent.input.turbo === false, JSON.stringify(sent.input));
   check("and the filter off with it", sent.input && sent.input.disable_safety_checker === true, JSON.stringify(sent.input));
+
+  // Text-aware's rate is the model's own call, reported as metadata.has_text in
+  // the finished status (Pruna's reply shape, seen live 2026-12-19).
+  const routedRun = async (hasText) => {
+    const out = "https://files.pruna.ai/stub/out.png";
+    const body = { status: "succeeded", metadata: { has_text: hasText, execution_time: { total_execution_time: 3.6 } }, generation_url: out };
+    await page.request.get(BASE + "__statusbody?b=" + encodeURIComponent(JSON.stringify(body)));
+    // Cleared first: the last run's "Done in" would otherwise satisfy the wait.
+    await page.evaluate(() => setStatus("", "hide"));
+    await page.locator("#generate-btn").click();
+    await page.waitForFunction(() => /Done in \d+s/.test(document.querySelector("#status").textContent));
+    await page.request.get(BASE + "__statusbody");
+    return page.locator("#status").textContent();
+  };
+  const withText = await routedRun(true);
+  check("a text-aware run that found text is priced at the text rate", withText.includes("Est. $0.03 (it found text in the image)"), withText);
+  const noText = await routedRun(false);
+  check("and one that found none at the plain rate", noText.includes("Est. $0.01 (it found no text in the image)"), noText);
+  const unpriced = await page.evaluate(() => [estimateCost(currentModel, {}, 1), estimateCost(currentModel, {}, 1, { seed: 1 })]);
+  check("with no estimate before the run reports its finding", unpriced[0] === null && unpriced[1] === null, JSON.stringify(unpriced));
 
   await page.selectOption("#model-select", "p-image-edit");
   await page.waitForTimeout(200);

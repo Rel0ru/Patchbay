@@ -724,6 +724,8 @@ const DOCUMENTED_FILTERS = {
   "wan-image-small": ["enable_copyright_filter"],
   "p-image-edit": ["disable_safety_checker", "enable_copyright_filter"],
   "p-image-edit-lora": ["disable_safety_checker"],
+  // Not in the spec any more; the one name its live schema takes (2026-12-19).
+  "p-image-edit-text-aware": ["disable_safety_checker"],
   "p-image-try-on": [],
   "p-image-upscale": ["disable_safety_checker", "enable_copyright_filter"],
   "qwen-image-edit-plus": ["disable_safety_checker"],

@@ -1506,7 +1506,11 @@ async function handleUpload(request, env) {
 }
 
 // Streams a Pruna delivery/generation URL back to the browser with the apikey
-// attached (delivery endpoints require it), so the media never needs the key.
+// attached, so the media never needs the key. On 2026-12-19 a delivery URL
+// answered 200 with the image and no redirect when fetched without any key at
+// all: the long random path is the only thing guarding it. The key is still
+// sent in case Pruna starts requiring it, and is safe to send because the
+// fetch below only reaches Pruna's and xAI's own hosts.
 async function handleResult(request, env, url) {
   const target = url.searchParams.get("url");
   if (!target) return json({ error: "Missing url param." }, 400);
