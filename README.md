@@ -3,12 +3,12 @@
 </p>
 
 Patchbay is a web front end for image and video generation and editing. It puts
-51 models from three providers behind one interface and runs entirely on
+52 models from three providers behind one interface and runs entirely on
 Cloudflare Workers — no server to maintain, no build step, no framework.
 
 | Provider | Models | Credentials |
 |----------|--------|-------------|
-| [Pruna AI](https://docs.api.pruna.ai/) | 33 | `PRUNA_API_KEY` |
+| [Pruna AI](https://docs.api.pruna.ai/) | 34 | `PRUNA_API_KEY` |
 | [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/models/) | 13 | none |
 | [xAI (Grok)](https://docs.x.ai/) | 5 | `XAI_API_KEY` |
 
@@ -503,11 +503,11 @@ poll around.
 
 ## Models
 
-### Pruna (33)
+### Pruna (34)
 
 | Group | Models |
 |-------|--------|
-| Image editing | `p-image-edit`, `p-image-edit-lora`, `p-image-edit-text-aware`, `p-image-rmbg`, `p-image-try-on`, `p-image-upscale`, `qwen-image-edit-plus` |
+| Image editing | `p-image-edit`, `p-image-2`, `p-image-edit-lora`, `p-image-edit-text-aware`, `p-image-rmbg`, `p-image-try-on`, `p-image-upscale`, `qwen-image-edit-plus` |
 | Image generation | `flux-dev`, `flux-dev-lora`, `flux-2-klein-4b`, `qwen-image`, `qwen-image-fast`, `z-image-turbo`, `z-image-turbo-lora`, `p-image`, `p-image-lora`, `p-image-ideogram`, `wan-image-small` |
 | Video | `wan-t2v`, `wan-i2v`, `p-video`, `p-video-edit`, `p-video-2`, `p-video-2-pro`, `p-video-2-pro-reference`, `p-video-animate`, `p-video-replace`, `p-video-2-pro-replace`, `p-video-avatar`, `p-video-2-pro-avatar`, `p-video-2-pro-lipsync`, `p-video-upscale`, `vace` |
 
@@ -549,6 +549,17 @@ height for this, assuming 2k means 2560×1440 and that a size between two tiers
 bills at the higher one, neither of which Pruna states. The browser cannot read
 a clip's frame rate, so a source above 30 fps with the rate left empty is
 estimated at the lower rate.
+
+`p-image-2` is Pruna's newest image model: it edits or combines up to 10
+images, or makes one from the prompt alone when none is attached. It adds a
+precise edit (Edit precision High, or an edit mask) that changes only what is
+asked and returns the input's own size, a style reference for new images, a
+transparent cut-out background and SVG output. It is priced per image by mode
+(Quality, Speed, Cost, Max) and by the size of the image returned, from $0.001
+to $0.07, $0.008 at the defaults; any picture in the request bills at least the
+1 MP price, and a precise edit bills the input's size, which the browser reads
+when the picture is picked. Its safety filter is on by Pruna's default, so off
+is sent, as everywhere else.
 
 `p-image-rmbg` returns a transparent PNG and takes exactly one input, the image
 — no options at all. `p-image-edit-text-aware` routes to whichever edit model

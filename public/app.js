@@ -577,6 +577,22 @@ function probeMediaMeta(file) {
   return new Promise((resolve) => {
     const isVideo = file.type.startsWith("video/");
     const isAudio = file.type.startsWith("audio/");
+    // A picture's pixel area: a p-image-2 precise edit returns the input's own
+    // size and bills by it. Read only for a model priced that way, so picking
+    // a large photo elsewhere loads nothing extra.
+    const sizePriced = currentModel && currentModel.price && currentModel.price.type === "mp_mode";
+    if (file.type.startsWith("image/") && sizePriced) {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      const end = (result) => {
+        URL.revokeObjectURL(url);
+        resolve(result);
+      };
+      img.onload = () => end(img.naturalWidth * img.naturalHeight ? { pixels: img.naturalWidth * img.naturalHeight } : null);
+      img.onerror = () => end(null);
+      img.src = url;
+      return;
+    }
     if (!isVideo && !isAudio) return resolve(null);
     const url = URL.createObjectURL(file);
     // Two literal tag names rather than one computed one. Behaviour is
@@ -745,6 +761,13 @@ function priceBlurb(model) {
     return (
       `List price: ${fmtUsd(p.usd.noText)} per output, or ${fmtUsd(p.usd.text)} when the model ` +
       `detects text in the image — which is decided during the run, so the rate is shown once it finishes.`
+    );
+  }
+  if (p.type === "mp_mode") {
+    const all = Object.values(p.usd).flat();
+    return (
+      `List price: ${fmtUsd(Math.min(...all))}–${fmtUsd(Math.max(...all))} per image by mode and output size, ` +
+      `${fmtUsd(p.usd.quality[p.tiers.indexOf(1)])} at the defaults. An edit bills at least the 1 MP price.`
     );
   }
   if (p.type === "flat_by_resolution") {
@@ -8331,6 +8354,7 @@ function estimateCost(model, input, outputCount, metadata = null) {
     if (!metadata || typeof metadata.has_text !== "boolean") return null;
     return (metadata.has_text ? p.usd.text : p.usd.noText) * (outputCount || 1);
   }
+  if (p.type === "mp_mode") return mpModeCost(model, p, input);
   if (p.type === "video_second_draft") {
     // There is no duration field: the output runs as long as the source clip,
     // whose length was probed client-side when it was picked. Without that
@@ -8388,6 +8412,47 @@ function estimateCost(model, input, outputCount, metadata = null) {
     return rate * secs + refs * p.inputImageUsd;
   }
   return null;
+}
+
+// p-image-2: one image per run, priced by mode and the tier of the size it
+// returns (see PRICING in models.js for the rules this follows).
+function mpModeCost(model, p, input) {
+  const dflt = (name) => (model.fields.find((f) => f.name === name) || {}).default;
+  const val = (name) => input[name] ?? dflt(name);
+  const at = (mp) => p.tiers.indexOf(mp);
+  // The first tier the pixel count fits; past the last bound is the top tier.
+  const tierOf = (px) => {
+    const i = p.maxPx.findIndex((max) => px <= max);
+    return i < 0 ? p.tiers.length - 1 : i;
+  };
+  const precise = val("precision") === "high" || Boolean(input.mask_image);
+  let row = p.usd[val("mode")];
+  let i;
+  if (precise && val("background") !== "transparent") {
+    // Returns the input's own size, scaled down above about 4.2 MP, and always
+    // runs in quality mode.
+    const src = (uploads.images || []).find((u) => u.url);
+    if (!src || !src.pixels) return null;
+    i = Math.min(tierOf(src.pixels), at(4));
+    row = p.usd.quality;
+  } else if (val("aspect_ratio") === "custom") {
+    const w = Number(val("width"));
+    const h = Number(val("height"));
+    if (!(w > 0 && h > 0)) return null;
+    // Scaled down above about 4.4 MP, so never past the 4 MP tier.
+    i = Math.min(tierOf(w * h), at(4));
+  } else if (input.style_image) {
+    i = at(1); // style transfer ignores megapixels and returns about 1 MP
+  } else {
+    i = at(Number(val("megapixels")));
+  }
+  if (!row || i < 0) return null;
+  // An SVG is traced from an image of 1 MP at most, and billed at that size.
+  if (val("output_format") === "svg") i = Math.min(i, at(1));
+  // Any picture in the request bills at least the 1 MP price.
+  const hasImage = (Array.isArray(input.images) && input.images.length) || input.style_image || input.mask_image;
+  if (hasImage) i = Math.max(i, at(1));
+  return row[i];
 }
 
 function fmtUsd(v) {

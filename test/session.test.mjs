@@ -3281,6 +3281,60 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
   check("and a value left out at Pruna's default, high at 1K", near(ideogram.omitted, 0.015), String(ideogram.omitted));
   check("and very high thinking", near(ideogram.veryHigh, 0.066), String(ideogram.veryHigh));
 
+  // p-image-2: what goes out untouched, Custom size, and the price by mode and
+  // the size returned (model page, read 2026-12-19).
+  await page.selectOption("#model-select", "p-image-2");
+  await page.waitForTimeout(200);
+  await page.fill(promptSel, "a lighthouse");
+  const pi2Sent = await page.evaluate(() => buildInput().input);
+  check(
+    "p-image-2 sends only the prompt and its two filters off until something is changed",
+    JSON.stringify(pi2Sent) === JSON.stringify({ prompt: "a lighthouse", enable_safety_filter: false, enable_copyright_filter: false }),
+    JSON.stringify(pi2Sent)
+  );
+  const sizeRowHidden = () => page.locator('#gen-form [data-field="width"]').evaluate((el) => Boolean(el.closest("[hidden]")));
+  check("width and height stay hidden until Custom size", await sizeRowHidden());
+  await page.selectOption('#gen-form [data-field="aspect_ratio"]', "custom");
+  await page.waitForTimeout(100);
+  const custom = await page.evaluate(() => buildInput().input);
+  check("Custom size shows them", !(await sizeRowHidden()));
+  check("and sends the size shown, which Pruna has no default for", custom.aspect_ratio === "custom" && custom.width === 1024 && custom.height === 1024, JSON.stringify(custom));
+  const pi2 = await page.evaluate(() => {
+    const c = (input, pixels) => {
+      uploads.images = pixels ? [{ url: "https://api.pruna.ai/v1/files/i", pixels }] : [];
+      return estimateCost(currentModel, input, 1);
+    };
+    const img = ["https://api.pruna.ai/v1/files/i"];
+    return {
+      defaults: c({}),
+      cheapest: c({ mode: "cost", megapixels: 0.25 }),
+      smallEdit: c({ images: img, megapixels: 0.25 }),
+      maxTop: c({ mode: "max", megapixels: 8 }),
+      precise: c({ images: img, precision: "high" }, 1024 * 768),
+      preciseBig: c({ images: img, mask_image: "https://api.pruna.ai/v1/files/m", mode: "speed" }, 12e6),
+      preciseUnread: c({ images: img, precision: "high" }, null),
+      preciseClear: c({ images: img, precision: "high", background: "transparent", megapixels: 2 }, 12e6),
+      custom512: c({ aspect_ratio: "custom", width: 512, height: 512 }),
+      customHuge: c({ aspect_ratio: "custom", width: 3584, height: 3584 }),
+      style: c({ style_image: "https://api.pruna.ai/v1/files/s", megapixels: 4 }),
+      svg: c({ output_format: "svg", megapixels: 4, mode: "speed" }),
+      blurb: priceBlurb(currentModel),
+    };
+  });
+  check("p-image-2 at its defaults is $0.008", near(pi2.defaults, 0.008), String(pi2.defaults));
+  check("cost mode at 0.25 MP is $0.001", near(pi2.cheapest, 0.001), String(pi2.cheapest));
+  check("an edit bills at least the 1 MP price", near(pi2.smallEdit, 0.008), String(pi2.smallEdit));
+  check("max at 8 MP is $0.07", near(pi2.maxTop, 0.07), String(pi2.maxTop));
+  check("a precise edit bills the input's own size", near(pi2.precise, 0.008), String(pi2.precise));
+  check("a masked edit of a 12 MP photo returns about 4.2 MP and bills 4 MP at the quality rate", near(pi2.preciseBig, 0.025), String(pi2.preciseBig));
+  check("with no estimate while the input's size is unread", pi2.preciseUnread === null, String(pi2.preciseUnread));
+  check("a transparent precise edit runs as a standard one, billed by the size asked", near(pi2.preciseClear, 0.014), String(pi2.preciseClear));
+  check("a custom 512x512 is the 0.25 MP tier", near(pi2.custom512, 0.005), String(pi2.custom512));
+  check("a custom size past 4 MP is scaled down to the 4 MP tier", near(pi2.customHuge, 0.025), String(pi2.customHuge));
+  check("style transfer returns about 1 MP whatever size is asked", near(pi2.style, 0.008), String(pi2.style));
+  check("an SVG bills 1 MP at most", near(pi2.svg, 0.006), String(pi2.svg));
+  check("the price line gives the range and the default", pi2.blurb.includes("$0.001–$0.07") && pi2.blurb.includes("$0.008 at the defaults"), pi2.blurb);
+
   await page.close();
   await context.close();
 }

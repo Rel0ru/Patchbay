@@ -96,7 +96,7 @@ function moderationFilter(name = "disable_safety_checker", apiDefault = false) {
 
 // The newer models name the switch the other way round: `enable_safety_filter`,
 // true meaning the filter runs. Same intent — off — so false is sent. Pruna
-// defaults it off everywhere but p-video-2-pro-replace.
+// defaults it off everywhere but p-video-2-pro-replace and p-image-2.
 function safetyFilterOff(apiDefault = false) {
   return { name: "enable_safety_filter", label: "Content moderation filter", type: "bool", default: false, apiDefault, hidden: true, alwaysSend: true };
 }
@@ -645,6 +645,121 @@ export const MODELS = [
       },
       SEED,
       moderationFilter(),
+      COPYRIGHT_FILTER_OFF,
+    ],
+  },
+  // Spec 0.6.0 and its model page, read 2026-12-19; every field, bound and enum
+  // value below also checked against the live schema that day.
+  {
+    id: "p-image-2",
+    label: "P-Image-2",
+    group: "Image editing",
+    kind: "image",
+    blurb:
+      "Pruna's newest: edit or combine up to 10 images, or make one from the prompt alone. " +
+      "Precise and masked edits, a style reference, transparent and SVG output.",
+    fields: [
+      {
+        name: "images",
+        label: "Image(s) to edit",
+        type: "image",
+        maxItems: 10,
+        asArray: true,
+        help: "Leave empty to make an image from the prompt alone. Main image first; refer to them as image 1, image 2 … in the prompt.",
+      },
+      { name: "prompt", label: "Prompt", type: "textarea", required: true },
+      {
+        name: "mode",
+        label: "Generation recipe",
+        type: "enum",
+        default: "quality",
+        options: [
+          { value: "quality", label: "Quality" },
+          { value: "speed", label: "Speed" },
+          { value: "cost", label: "Cost (cheapest)" },
+          { value: "max", label: "Max (best, slower)" },
+        ],
+        help: "Cost uses the prompt exactly as written. Max takes about 20–40 s longer. Precise and masked edits need Quality.",
+      },
+      {
+        name: "aspect_ratio",
+        label: "Aspect ratio",
+        type: "enum",
+        default: "match_input_image",
+        options: [{ value: "match_input_image", label: "Match input" }, ...AR_COMMON, { value: "custom", label: "Custom size" }],
+      },
+      // Pruna gives these no default, so `apiDefault: null` makes the 1024 shown
+      // the value sent whenever Custom size is picked.
+      { name: "width", label: "Width", type: "int", default: 1024, apiDefault: null, min: 256, max: 3584, step: 32, showWhen: { field: "aspect_ratio", is: ["custom"] } },
+      { name: "height", label: "Height", type: "int", default: 1024, apiDefault: null, min: 256, max: 3584, step: 32, showWhen: { field: "aspect_ratio", is: ["custom"] } },
+      {
+        // Numbers, not strings: the comparison that decides what is sent is
+        // type-strict, and the schema's enum is numeric.
+        name: "megapixels",
+        label: "Output size",
+        type: "enum",
+        default: 1,
+        options: [
+          { value: 0.25, label: "0.25 MP" },
+          { value: 0.5, label: "0.5 MP" },
+          { value: 1, label: "1 MP" },
+          { value: 2, label: "2 MP" },
+          { value: 4, label: "4 MP" },
+          { value: 8, label: "8 MP (4 MP upscaled)" },
+        ],
+        help: "Not used with Custom size, a style reference or a precise edit.",
+      },
+      {
+        name: "precision",
+        label: "Edit precision",
+        type: "enum",
+        default: "balanced",
+        options: [
+          { value: "balanced", label: "Balanced" },
+          { value: "high", label: "High (exact)" },
+        ],
+        help: "High changes only what you ask and keeps every other pixel. One image, Quality recipe.",
+      },
+      {
+        name: "mask_image",
+        label: "Edit mask",
+        type: "image",
+        help: "White marks the area to edit. Needs exactly one image above, and makes the edit precise.",
+      },
+      {
+        name: "style_image",
+        label: "Style reference",
+        type: "image",
+        help: "For a new image only, not with images to edit: takes this picture's style, not its content.",
+      },
+      {
+        name: "background",
+        label: "Background",
+        type: "enum",
+        default: "auto",
+        options: [
+          { value: "auto", label: "Auto" },
+          { value: "transparent", label: "Transparent" },
+        ],
+        help: "Transparent returns a PNG cut-out (or SVG). Not with Max or 8 MP.",
+      },
+      { name: "prompt_upsampling", label: "Auto-improve prompt", type: "bool", default: true },
+      {
+        name: "creativity",
+        label: "Variation between seeds",
+        type: "number",
+        default: 1,
+        min: 0,
+        max: 1,
+        step: 0.05,
+        help: "1: every seed a different image. About 0.3–0.5 keeps the characters and composition.",
+      },
+      { ...OUTPUT_FORMAT, options: [...OUTPUT_FORMAT.options, { value: "svg", label: "SVG (vector, up to 1 MP)" }] },
+      { ...OUTPUT_QUALITY, min: 1, default: 95 },
+      SEED,
+      // The one model whose enable_safety_filter defaults on besides
+      // p-video-2-pro-replace, so off has to be sent.
+      safetyFilterOff(true),
       COPYRIGHT_FILTER_OFF,
     ],
   },
@@ -1735,6 +1850,23 @@ const PRICING = {
   "p-image": { type: "flat", usd: 0.005 },
   "p-image-rmbg": { type: "flat", usd: 0.005 },
   "p-image-edit": { type: "flat", usd: 0.01 },
+  // Per image, by mode x the size of the image returned (model page, read
+  // 2026-12-19). `maxPx` is each tier's upper bound in pixels: 1.2 times the
+  // size up to 2 MP, 6,000,000 for 4 MP; anything larger is 8 MP, which has
+  // no bound (Infinity would reach the browser as null). An image in
+  // the request bills at least the 1 MP price; the count of images does not
+  // matter. Precise edits return the input's own size and bill that tier.
+  "p-image-2": {
+    type: "mp_mode",
+    tiers: [0.25, 0.5, 1, 2, 4, 8],
+    maxPx: [314572, 629145, 1258291, 2516582, 6000000],
+    usd: {
+      quality: [0.005, 0.0065, 0.008, 0.014, 0.025, 0.035],
+      speed: [0.003, 0.0045, 0.006, 0.009, 0.015, 0.025],
+      cost: [0.001, 0.0015, 0.003, 0.006, 0.012, 0.022],
+      max: [0.03, 0.03, 0.03, 0.045, 0.06, 0.07],
+    },
+  },
   "p-image-edit-lora": { type: "flat", usd: 0.01 },
   // Routed by what the model finds in the image, so the rate is only known
   // after the run. Both ends are published, so the range can at least be shown.
