@@ -730,7 +730,10 @@ export const MODELS = [
         name: "style_image",
         label: "Style reference",
         type: "image",
-        help: "For a new image only, not with images to edit: takes this picture's style, not its content.",
+        // The model page says it cannot be combined with images; live on
+        // 2026-12-19 the two together ran in Quality and were refused in Cost
+        // ("style_image with a source image requires mode=quality").
+        help: "Takes this picture's style, not its content. With images to edit as well, it needs the Quality recipe.",
       },
       {
         name: "background",

@@ -1820,6 +1820,11 @@ $("gen-form").addEventListener("submit", (e) => {
     setStatus("Please fill required field(s): " + missing.join(", "), "err");
     return;
   }
+  const conflict = requestConflict(currentModel, input);
+  if (conflict) {
+    setStatus(conflict, "err");
+    return;
+  }
   // Taken now rather than when the result lands: the point is the settings that
   // produced this run, and Improve or a model switch could move them meanwhile.
   const promptEl = primaryPromptEl();
@@ -1849,6 +1854,56 @@ $("gen-form").addEventListener("submit", (e) => {
     }
   );
 });
+
+// Settings a model's schema accepts one by one but refuses together. Pruna only
+// finds these once the run starts, about 2 s in, as a failed prediction with
+// status_code 400, so they are caught here before anything is sent. Each rule
+// is one Pruna refused live on 2026-12-19; its own words are in the comment.
+const REQUEST_RULES = {
+  "p-image-2": (model, input) => {
+    const val = (name) => input[name] ?? (model.fields.find((f) => f.name === name) || {}).default;
+    const mode = val("mode");
+    const transparent = val("background") === "transparent";
+    const custom = val("aspect_ratio") === "custom";
+    const images = Array.isArray(input.images) ? input.images.length : 0;
+    // A transparent background turns a precise edit into a standard one.
+    const precise = (val("precision") === "high" || Boolean(input.mask_image)) && !transparent;
+    if (val("output_format") === "svg") {
+      // "output_format=svg is not supported with mode=max."
+      if (mode === "max") return "SVG output does not work with the Max recipe.";
+      // "… with megapixels=4 (1 MP at most)." / "… with width x height above
+      // 1 MP (1101004 pixels)."
+      if (custom && Number(val("width")) * Number(val("height")) > 1101004) {
+        return "SVG output is 1 MP at most: keep width × height at or under 1,101,004 pixels.";
+      }
+      if (!custom && !precise && Number(val("megapixels")) > 1) return "SVG output is 1 MP at most: pick an output size of 1 MP or less.";
+    }
+    if (transparent) {
+      // "background=transparent is not supported with mode=max." / "… with megapixels=8."
+      if (mode === "max") return "A transparent background does not work with the Max recipe.";
+      if (!custom && Number(val("megapixels")) === 8) return "A transparent background does not work at 8 MP.";
+    }
+    if (precise) {
+      // "precision=high (and mask_image) needs exactly one input image."
+      if (images !== 1) return "An exact or masked edit needs exactly one image to edit.";
+      // "precision=high is not supported with mode=cost: use mode=quality."
+      if (mode !== "quality") return "An exact or masked edit needs the Quality recipe.";
+    }
+    if (input.style_image) {
+      // "style_image is not supported with mode=max: use mode=quality."
+      if (mode === "max") return "A style reference does not work with the Max recipe.";
+      // "style_image with a source image requires mode=quality." (With Quality
+      // the two together do run, unlike what the model page says.)
+      if (images && mode !== "quality") return "A style reference with images to edit needs the Quality recipe.";
+    }
+    return null;
+  },
+};
+
+function requestConflict(model, input) {
+  const rule = model && REQUEST_RULES[model.id];
+  return rule ? rule(model, input) : null;
+}
 
 // The File behind every upload the run is about to use, by field, so the
 // gallery can keep the inputs beside the output and put them back later.
@@ -1919,7 +1974,13 @@ function failureText(data, http, fallback) {
   if (data && data.error === "Missing or unsupported model") {
     return { text: "Pruna no longer serves this model (it answered \"Missing or unsupported model\"). Pick another one.", retry: false };
   }
-  const said = providerErrorText(data, http, fallback);
+  // A run that fails on its inputs says "Prediction failed: Async prediction
+  // failed: ValueError: <reason>" (seen 2026-12-19); the reason is the news.
+  const said =
+    providerErrorText(data, http, fallback)
+      .replace(/^Prediction failed:\s*/, "")
+      .replace(/^Async prediction failed:\s*/, "")
+      .replace(/^[A-Z]\w*Error:\s*/, "") || providerErrorText(data, http, fallback);
   if (!data || typeof data !== "object") return { text: said, retry: false };
   const ended = data.status === "failed" || data.status === "canceled";
   const code = Number(data.status_code) || (ended && http >= 400 ? http : null);

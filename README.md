@@ -559,7 +559,13 @@ transparent cut-out background and SVG output. It is priced per image by mode
 to $0.07, $0.008 at the defaults; any picture in the request bills at least the
 1 MP price, and a precise edit bills the input's size, which the browser reads
 when the picture is picked. Its safety filter is on by Pruna's default, so off
-is sent, as everywhere else.
+is sent, as everywhere else. Some settings are accepted one by one but refused
+together once the run starts (SVG above 1 MP or with Max, a transparent
+background at 8 MP or with Max, an exact or masked edit with other than one
+image or outside Quality, a style reference with Max, or with images outside
+Quality); the app stops those before sending and says what to change. A style
+reference together with images to edit does run in Quality, although the model
+page says the two cannot be combined.
 
 `p-image-rmbg` returns a transparent PNG and takes exactly one input, the image
 — no options at all. `p-image-edit-text-aware` routes to whichever edit model

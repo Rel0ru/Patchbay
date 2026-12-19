@@ -3335,6 +3335,61 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
   check("an SVG bills 1 MP at most", near(pi2.svg, 0.006), String(pi2.svg));
   check("the price line gives the range and the default", pi2.blurb.includes("$0.001–$0.07") && pi2.blurb.includes("$0.008 at the defaults"), pi2.blurb);
 
+  // Combinations Pruna refused live on 2026-12-19, about 2 s into the run: the
+  // app stops them before sending, and lets through the ones that ran.
+  const rules = await page.evaluate(() => {
+    const img = "https://api.pruna.ai/v1/files/i";
+    const r = (input) => requestConflict(currentModel, { prompt: "x", ...input });
+    return {
+      svgMax: r({ output_format: "svg", mode: "max" }),
+      svg4: r({ output_format: "svg", megapixels: 4 }),
+      svg1: r({ output_format: "svg", megapixels: 1 }),
+      svgCustomBig: r({ output_format: "svg", aspect_ratio: "custom", width: 1056, height: 1056 }),
+      svgCustomOk: r({ output_format: "svg", aspect_ratio: "custom", width: 1024, height: 1024 }),
+      clearMax: r({ background: "transparent", mode: "max" }),
+      clear8: r({ background: "transparent", megapixels: 8 }),
+      clear4: r({ background: "transparent", megapixels: 4 }),
+      maskTwo: r({ images: [img, img], mask_image: img }),
+      preciseCost: r({ images: [img], precision: "high", mode: "cost" }),
+      preciseOk: r({ images: [img], precision: "high" }),
+      preciseClear: r({ images: [img, img], precision: "high", mode: "cost", background: "transparent" }),
+      styleMax: r({ style_image: img, mode: "max" }),
+      styleEditCost: r({ style_image: img, images: [img], mode: "cost" }),
+      styleEditQuality: r({ style_image: img, images: [img] }),
+      styleAloneCost: r({ style_image: img, mode: "cost" }),
+      defaults: r({}),
+      otherModel: requestConflict(MODELS.find((m) => m.id === "p-image-edit"), { output_format: "svg", mode: "max" }),
+    };
+  });
+  const refused = ["svgMax", "svg4", "svgCustomBig", "clearMax", "clear8", "maskTwo", "preciseCost", "styleMax", "styleEditCost"];
+  const allowed = ["svg1", "svgCustomOk", "clear4", "preciseOk", "preciseClear", "styleEditQuality", "styleAloneCost", "defaults", "otherModel"];
+  check("each combination Pruna refused is stopped before sending", refused.every((k) => typeof rules[k] === "string" && rules[k]), JSON.stringify(rules));
+  check("and each that ran is let through", allowed.every((k) => rules[k] === null), JSON.stringify(rules));
+  check("saying what to change", rules.preciseCost.includes("Quality") && rules.maskTwo.includes("exactly one image"), JSON.stringify(rules));
+
+  const genCount = async () => (await (await page.request.get(BASE + "__jobs")).json()).jobCount;
+  const before = await genCount();
+  await page.selectOption('#gen-form [data-field="aspect_ratio"]', "match_input_image");
+  await page.selectOption('#gen-form [data-field="mode"]', "max");
+  await page.selectOption('#gen-form [data-field="output_format"]', "svg");
+  await page.evaluate(() => setStatus("", "hide"));
+  await page.locator("#generate-btn").click();
+  await page.waitForSelector("#status.err");
+  const stopped = await page.locator("#status").textContent();
+  check("Generate with one shows why, in the status line", stopped.includes("SVG output does not work with the Max recipe"), stopped);
+  check("and sends nothing", (await genCount()) === before, String(before));
+  await page.selectOption('#gen-form [data-field="mode"]', "quality");
+  await page.selectOption('#gen-form [data-field="output_format"]', "jpg");
+
+  const tidy = await page.evaluate(() =>
+    failureText({ status: "failed", message: "Prediction failed", error: "Prediction failed: Async prediction failed: ValueError: background=transparent is not supported with megapixels=8.", moderation: null, status_code: 400 }, 200)
+  );
+  check(
+    "a run refused on its inputs gives the reason without Pruna's wrapper",
+    tidy.text === "Pruna refused the input. Pruna said: background=transparent is not supported with megapixels=8.",
+    JSON.stringify(tidy)
+  );
+
   await page.close();
   await context.close();
 }
