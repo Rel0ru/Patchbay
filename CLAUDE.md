@@ -66,6 +66,17 @@ check the change is in it.
   `/api/generate`. Pruna validates properties in schema order and unknown keys
   last, and reports only the first error, so "additional properties forbidden,
   found zz_probe" means the tested value was accepted.
+- A field with `maskFor: "<image field>"` (p-image-2's `mask_image`) gets a
+  Draw mask button. `openMaskEditor()` in `public/app.js` paints on that
+  field's first picture and attaches a white-on-black PNG of the picture's own
+  size (long edge capped at 4096), tagged with its source so it is dropped when
+  that picture changes. Masked edits need the Quality recipe, which the editor
+  sets. Run live 2026-12-20 (four p-image-2 runs through the deployed Worker,
+  about $0.03 at list prices): a 320x240 mask on a 640x480 photo ran, so the
+  size need not match; a photo with EXIF orientation 6 came back in its
+  displayed (rotated) shape and took a mask drawn in that shape, which is what
+  the editor makes; and with a mask covering only part of the object the prompt
+  named, the whole object changed, so the mask guides rather than clips.
 - Pruna's validation errors come back as HTTP 400 `{"message": …}`, not the
   422 `{title, detail}` its OpenAPI spec documents.
 - Comments record what was verified live and when. Keep that habit: say what was
