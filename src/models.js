@@ -1703,83 +1703,6 @@ const WORKERS_AI_MODELS = [
       CF_SEED,
     ],
   },
-  {
-    id: "cf-sdxl-base",
-    cfModel: "@cf/stabilityai/stable-diffusion-xl-base-1.0",
-    label: "Stable Diffusion XL Base 1.0",
-    group: "Image generation",
-    kind: "image",
-    blurb: "The classic SDXL base model.",
-    fields: [
-      { name: "prompt", label: "Prompt", type: "textarea", required: true },
-      CF_NEGATIVE,
-      { name: "num_steps", label: "Detail (steps)", type: "int", default: 20, min: 1, max: 20 },
-      { name: "guidance", label: "Prompt adherence", type: "number", default: 7.5, min: 0, max: 20, step: 0.1 },
-      { name: "width", label: "Width", type: "int", default: 1024, min: 256, max: 2048, step: 8 },
-      { name: "height", label: "Height", type: "int", default: 1024, min: 256, max: 2048, step: 8 },
-      CF_SEED,
-    ],
-  },
-  {
-    id: "cf-sdxl-lightning",
-    cfModel: "@cf/bytedance/stable-diffusion-xl-lightning",
-    label: "Stable Diffusion XL Lightning",
-    group: "Image generation",
-    kind: "image",
-    blurb: "Lightning-fast 1024px SDXL variant.",
-    fields: [
-      { name: "prompt", label: "Prompt", type: "textarea", required: true },
-      CF_NEGATIVE,
-      { name: "num_steps", label: "Detail (steps)", type: "int", default: 20, min: 1, max: 20 },
-      { name: "guidance", label: "Prompt adherence", type: "number", default: 7.5, min: 0, max: 20, step: 0.1 },
-      { name: "width", label: "Width", type: "int", default: 1024, min: 256, max: 2048, step: 8 },
-      { name: "height", label: "Height", type: "int", default: 1024, min: 256, max: 2048, step: 8 },
-      CF_SEED,
-    ],
-  },
-  {
-    id: "cf-dreamshaper-8",
-    cfModel: "@cf/lykon/dreamshaper-8-lcm",
-    label: "DreamShaper 8 LCM",
-    group: "Image generation",
-    kind: "image",
-    blurb: "SD fine-tune tuned for photorealism without losing range.",
-    fields: [
-      { name: "prompt", label: "Prompt", type: "textarea", required: true },
-      CF_NEGATIVE,
-      { name: "num_steps", label: "Detail (steps)", type: "int", default: 20, min: 1, max: 20 },
-      { name: "guidance", label: "Prompt adherence", type: "number", default: 7.5, min: 0, max: 20, step: 0.1 },
-      { name: "width", label: "Width", type: "int", default: 512, min: 256, max: 2048, step: 8 },
-      { name: "height", label: "Height", type: "int", default: 512, min: 256, max: 2048, step: 8 },
-      CF_SEED,
-    ],
-  },
-  // cf-sd15-img2img (@cf/runwayml/stable-diffusion-v1-5-img2img) was removed on
-  // 2026-09-23: the account gets "403 / 5018: This account is not allowed to
-  // access" it, and it is gone from Cloudflare's model catalogue. It took
-  // image_b64, prompt, negative_prompt, strength (0-1, default 1), num_steps
-  // (max 20), guidance (7.5) and seed, and was listed at $0.00 per step.
-  {
-    id: "cf-sd15-inpainting",
-    cfModel: "@cf/runwayml/stable-diffusion-v1-5-inpainting",
-    label: "Stable Diffusion v1.5 Inpainting",
-    // Filed with the other Workers AI image models: with img2img gone it was
-    // the only Workers AI entry under Image editing. `edits` keeps the reuse
-    // button calling its image the thing being edited, as that group would.
-    group: "Image generation",
-    edits: true,
-    kind: "image",
-    blurb: "Repaint only the masked area. White in the mask = repaint.",
-    fields: [
-      { name: "image_b64", label: "Image to edit", type: "image", required: true, asBase64: true },
-      { name: "mask_b64", label: "Mask (white = repaint)", type: "image", required: true, asBase64: true },
-      { name: "prompt", label: "What to paint there", type: "textarea", required: true },
-      CF_NEGATIVE,
-      { name: "num_steps", label: "Detail (steps)", type: "int", default: 20, min: 1, max: 20 },
-      { name: "guidance", label: "Prompt adherence", type: "number", default: 7.5, min: 0, max: 20, step: 0.1 },
-      CF_SEED,
-    ],
-  },
   // ── Text to speech ──
   // Voice lists are the `speaker` enums in each model's input schema on
   // developers.cloudflare.com. Output is MP3 for all four; the Worker returns it
@@ -1821,21 +1744,6 @@ const WORKERS_AI_MODELS = [
       { name: "speaker", label: "Voice", type: "enum", default: "angus", options: voiceOptions(AURA_1_VOICES) },
     ],
   },
-  // MeloTTS (@cf/myshell-ai/melotts) is documented but not offered. On
-  // 2026-09-23 every call — through the binding and the REST API, with and
-  // without `lang`, on the documented minimal input {prompt} — failed with
-  // "500 / 3043: Internal server error". Restore this entry once it answers;
-  // the Worker already unwraps its JSON {audio} shape, the voice panel already
-  // shows a language box for a model with a `lang` field, and its rate stays
-  // in CF_NEURONS below.
-  //   { id: "cf-melotts", cfModel: "@cf/myshell-ai/melotts", label: "MeloTTS",
-  //     group: "Audio", kind: "audio",
-  //     blurb: "Multilingual text-to-speech by MyShell. One voice per language; far cheaper than Aura.",
-  //     fields: [
-  //       { name: "prompt", label: "Text to speak", type: "textarea", required: true },
-  //       // Cloudflare gives 'en' and 'fr' as examples but publishes no list.
-  //       { name: "lang", label: "Language code", type: "text", default: "en", help: "e.g. en, fr" },
-  //     ] },
 ];
 
 for (const m of WORKERS_AI_MODELS) m.provider = "workers-ai";
@@ -2025,22 +1933,11 @@ const CF_NEURONS = {
   "cf-phoenix-1": { perTile: 530, perStep: 10 },
   "cf-flux-2-klein-4b": { perOutputTile: 26.05, perInputTile: 5.37 },
   "cf-flux-2-klein-9b": { perFirstMp: 1363.64, perExtraMp: 181.82, perInputMp: 181.82 },
-  // Cloudflare lists these at $0.00 per step, so there is no per-image charge
-  // to estimate. That is NOT the same as unlimited: verified against the API,
-  // once the account's daily neuron allowance is spent these return
-  // "429 / 4006: you have used up your daily free allocation" exactly like the
-  // metered models. The allowance gate is account-wide, not per model.
-  "cf-sdxl-base": { free: true },
-  "cf-sdxl-lightning": { free: true },
-  "cf-sd15-inpainting": { free: true },
-  // dreamshaper-8-lcm has no published rate at all — left unpriced.
   // Text to speech, converted from the listed dollar rates at $0.011 per 1,000
-  // neurons: Aura-2 $0.03 and Aura-1 $0.015 per 1,000 characters, MeloTTS
-  // $0.000205 per minute of audio.
+  // neurons: Aura-2 $0.03 and Aura-1 $0.015 per 1,000 characters.
   "cf-aura-2-en": { perKChars: 2727.27 },
   "cf-aura-2-es": { perKChars: 2727.27 },
   "cf-aura-1": { perKChars: 1363.64 },
-  "cf-melotts": { perAudioMin: 18.64 },
 };
 
 // USD per neuron beyond the free daily allowance ($0.011 per 1,000).
@@ -2113,39 +2010,25 @@ for (const m of MODELS) {
 //                1,238 of 1,500 tokens on a one-line rewrite; "low" used 33
 //   maxTokens  — overrides the reasoning/non-reasoning default budget
 export const IMPROVE_MODELS = [
-  { id: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", family: "DeepSeek", label: "DeepSeek R1 Distill Qwen 32B", neurons: 94.2, reasoning: true },
-  { id: "@cf/deepseek-ai/deepseek-v4-flash-0731", family: "DeepSeek", label: "DeepSeek V4 Flash (0731)", neurons: 19.6, reasoning: true, paid: true },
-  { id: "@cf/deepseek-ai/deepseek-v4-pro-0813", family: "DeepSeek", label: "DeepSeek V4 Pro (0813)", neurons: 101.8, reasoning: true, paid: true },
+  // Added 2026-12-20 from Cloudflare's changelog (1214 supersedes 1017, which is
+  // aliased to it from 2026-12-28). $0.30 in / $1.20 out per million tokens; the
+  // neurons figure is nominal for one rewrite (~120 in + ~200 out), not measured,
+  // and reasoning tokens bill as output so a real run costs more.
+  { id: "@cf/deepseek-ai/deepseek-v4.1-flash-1214", family: "DeepSeek", label: "DeepSeek V4.1 Flash (1214)", neurons: 25.1, reasoning: true, paid: true },
   { id: "@cf/google/gemma-4-26b-a4b-it", family: "Gemma", label: "Gemma 4 26B A4B IT", neurons: 1.5, thinking: false },
   { id: "@cf/zai-org/glm-4.7-flash", family: "GLM", label: "GLM 4.7 Flash", neurons: 7.9, reasoning: true },
-  { id: "@cf/zai-org/glm-5.3-flash", family: "GLM", label: "GLM 5.3 Flash", neurons: 18.8, reasoning: true, paid: true },
-  { id: "@cf/zai-org/glm-5.2", family: "GLM", label: "GLM 5.2", neurons: 213, reasoning: true, paid: true },
   { id: "@cf/zai-org/glm-5.3", family: "GLM", label: "GLM 5.3", neurons: 26.2, reasoning: true, paid: true, effort: "low" },
   { id: "@cf/openai/gpt-oss-20b", family: "GPT-OSS", label: "GPT-OSS 20B", neurons: 7.7, reasoning: true },
   { id: "@cf/openai/gpt-oss-120b", family: "GPT-OSS", label: "GPT-OSS 120B", neurons: 17.5, reasoning: true },
   { id: "@cf/ibm-granite/granite-4.0-h-micro", family: "Granite", label: "Granite 4.0 H Micro", neurons: 2.2 },
-  { id: "@cf/moonshotai/kimi-k2.6", family: "Kimi", label: "Kimi K2.6", neurons: 199, reasoning: true, paid: true, thinking: false },
-  { id: "@cf/moonshotai/kimi-k2.7-code", family: "Kimi", label: "Kimi K2.7 Code", neurons: 187, reasoning: true, paid: true },
-  { id: "@cf/meta/llama-3.2-1b-instruct", family: "Llama", label: "Llama 3.2 1B Instruct", neurons: 3.9 },
-  // @cf/meta-llama/llama-2-7b-chat-hf-lora is not offered: it produces no
-  // language. On 2026-09-28 every call returned unrelated tokens in several
-  // languages — `messages` (Cloudflare's own usage example verbatim), a plain
-  // `prompt`, and a `raw` prompt in its full <s>[INST] <<SYS>> template,
-  // streamed or not — and with temperature 0 and top_k 1 it returned an empty
-  // string after spending every token; each call billed 0 neurons. It does the
-  // same in Cloudflare's playground. Its schema documents `prompt` only, so if
-  // it is fixed it comes back as:
-  //   { id: "@cf/meta-llama/llama-2-7b-chat-hf-lora", family: "Llama", label: "Llama 2 7B Chat HF LoRA", format: "prompt" },
   // A vision model, here on text alone: its schema's `messages` form takes the
   // image as an optional top-level field (Cloudflare's models/schema API,
   // 2026-09-28), so it holds a thread in the chat with one image per message.
   // One rewrite measured 1.83 neurons.
   { id: "@cf/meta/llama-3.2-11b-vision-instruct", family: "Llama", label: "Llama 3.2 11B Vision Instruct", neurons: 1.8, format: "messages+image", maxImages: 1 },
-  { id: "@cf/meta/llama-3.2-3b-instruct", family: "Llama", label: "Llama 3.2 3B Instruct", neurons: 6.6 },
   // -fp8-fast answered as `llama-3.1-8b-fast-v2` on 2026-09-23 (the reply's
   // own `model` field), so the entry names what actually runs.
   { id: "@cf/meta/llama-3.1-8b-fast-v2", family: "Llama", label: "Llama 3.1 8B Fast v2", neurons: 7.5 },
-  { id: "@cf/meta/llama-3.1-8b-instruct-fp8", family: "Llama", label: "Llama 3.1 8B Instruct FP8", neurons: 2.3 },
   { id: "@cf/meta/llama-4-scout-17b-16e-instruct", family: "Llama", label: "Llama 4 Scout 17B 16E Instruct", neurons: 18.4 },
   { id: "@cf/meta/llama-3.1-70b-instruct-fp8-fast", family: "Llama", label: "Llama 3.1 70B Instruct FP8 Fast", neurons: 44.2 },
   { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", family: "Llama", label: "Llama 3.3 70B Instruct FP8 Fast", neurons: 44.2 },
@@ -2162,11 +2045,8 @@ export const IMPROVE_MODELS = [
   // conversation goes to it as a transcript. It answers in one piece (see
   // DESCRIBE_MODELS below for why it is not streamed).
   { id: "@cf/moondream/moondream3.1-9B-A2B", family: "Moondream", label: "Moondream 3.1 9B A2B", neurons: 2.2, format: "question", noStream: true, maxImages: 1 },
-  { id: "@cf/nvidia/nemotron-3-120b-a12b", family: "Nemotron", label: "Nemotron 3 120B A12B", neurons: 32.7, reasoning: true },
-  { id: "@cf/qwen/qwen3-30b-a3b-fp8", family: "Qwen", label: "Qwen3 30B A3B FP8", neurons: 6.6, reasoning: true },
   { id: "@cf/qwen/qwen2.5-coder-32b-instruct", family: "Qwen", label: "Qwen2.5 Coder 32B Instruct", neurons: 25.4 },
   { id: "@cf/qwen/qwen3.8-27b", family: "Qwen", label: "Qwen3.8 27B", neurons: 119.6, reasoning: true },
-  { id: "@cf/qwen/qwq-32b", family: "Qwen", label: "QwQ 32B", neurons: 25.4, reasoning: true },
   // Neither publishes a rate. Measured on 2026-09-23, one rewrite each: Gemma
   // 2B billed 93 neurons for 93 tokens (about 1 per token); Gemma 7B reported
   // 0, and ignored the rewrite instruction to write 304 tokens of its own.
@@ -2174,8 +2054,6 @@ export const IMPROVE_MODELS = [
   // Improve instruction and explained the prompt's phrases as a bulleted list
   // (2026-09-24); with the instruction folded into the user message it
   // rewrites. `noSystem` makes the Worker do that fold.
-  { id: "@cf/google/gemma-2b-it-lora", family: "Gemma", label: "Gemma 2B IT", neurons: 93, noSystem: true },
-  { id: "@cf/google/gemma-7b-it-lora", family: "Gemma", label: "Gemma 7B IT", neurons: 0, noSystem: true },
   { id: "@cf/aisingapore/gemma-sea-lion-v4-27b-it", family: "SEA-LION", label: "Gemma SEA-LION v4 27B IT", neurons: 4.2 },
 ];
 
@@ -2462,23 +2340,18 @@ for (const m of XAI_MODELS) m.price = XAI_PRICING[m.id] || { type: "variable" };
 // with thinking off and a 4,000-token budget it still hit the limit, after 90s
 // and 1,460 neurons — about 15% of the daily free allowance for one caption.
 export const DESCRIBE_MODELS = [
-  { id: "@cf/llava-hf/llava-1.5-7b-hf", label: "LLaVA 1.5 7B", note: "beta, no listed price" },
-  { id: "@cf/moondream/moondream3.1-9B-A2B", label: "Moondream 3.1 9B A2B", note: "richer detail than LLaVA" },
-  { id: "@cf/meta/llama-3.2-11b-vision-instruct", label: "Llama 3.2 11B Vision Instruct", note: "the most descriptive of the first three" },
+  { id: "@cf/moondream/moondream3.1-9B-A2B", label: "Moondream 3.1 9B A2B", note: "fast, a caption in one piece" },
+  { id: "@cf/meta/llama-3.2-11b-vision-instruct", label: "Llama 3.2 11B Vision Instruct", note: "more descriptive than Moondream" },
   { id: "@cf/meta/llama-4-scout-17b-16e-instruct", label: "Llama 4 Scout 17B 16E Instruct", chat: true, maxTokens: 1024 },
   { id: "@cf/google/gemma-4-26b-a4b-it", label: "Gemma 4 26B A4B IT", chat: true, thinking: false, maxTokens: 1024 },
   { id: "@cf/qwen/qwen3.8-27b", label: "Qwen3.8 27B", chat: true, thinking: false, maxTokens: 1024 },
-  { id: "@cf/zai-org/glm-5.3-flash", label: "GLM 5.3 Flash", chat: true, paid: true, effort: "low", maxTokens: 3072 },
-  // Re-checked on 2026-09-23: it now reasons even with thinking off, and at
-  // 1,024 tokens spent the whole budget before answering; 2,048 finished.
-  { id: "@cf/moonshotai/kimi-k2.7-code", label: "Kimi K2.7 Code", chat: true, paid: true, thinking: false, maxTokens: 2048 },
   // Not flagged as vision in Cloudflare's model API, but its catalogue page
   // says it is, and on 2026-09-23 it described the test image correctly.
   { id: "@cf/mistralai/mistral-small-3.1-24b-instruct", label: "Mistral Small 3.1 24B Instruct", chat: true, maxTokens: 1024 },
 ];
 
 export const DESCRIBE_MODEL_IDS = new Set(DESCRIBE_MODELS.map((m) => m.id));
-export const DEFAULT_DESCRIBE_MODEL = "@cf/llava-hf/llava-1.5-7b-hf";
+export const DEFAULT_DESCRIBE_MODEL = "@cf/moondream/moondream3.1-9B-A2B";
 
 // ───────────────────────── p-judger (the "Judge" button) ─────────────────────
 // Scores how well an image matches a prompt. It is deliberately NOT in MODELS:
@@ -2521,10 +2394,8 @@ export const DEFAULT_MODEL = "p-image-edit";
 // own low/medium/high stands. GPT-OSS takes effort in the messages form too,
 // verified live: low answered in 20 tokens, high in 80.
 const THINKING = [
-  "@cf/deepseek-ai/deepseek-v4-flash-0731", "@cf/deepseek-ai/deepseek-v4-pro-0813",
-  "@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash", "@cf/zai-org/glm-5.3-flash",
-  "@cf/zai-org/glm-5.2", "@cf/zai-org/glm-5.3", "@cf/moonshotai/kimi-k2.6",
-  "@cf/moonshotai/kimi-k2.7-code", "@cf/qwen/qwen3.8-27b", "@cf/nvidia/nemotron-3-120b-a12b",
+  "@cf/deepseek-ai/deepseek-v4.1-flash-1214", "@cf/google/gemma-4-26b-a4b-it",
+  "@cf/zai-org/glm-4.7-flash", "@cf/zai-org/glm-5.3", "@cf/qwen/qwen3.8-27b",
 ];
 const SCHEMA_EFFORTS = ["low", "medium", "high"];
 // The reasoning effort each model runs at when none is sent, as marked
@@ -2533,63 +2404,42 @@ const SCHEMA_EFFORTS = ["low", "medium", "high"];
 // Gemma 4 and GLM 4.7 Flash say only "Yes" there, and Kimi K2.7 Code "Always
 // on", so no default is claimed for them.
 const EFFORT_DEFAULTS = {
-  "@cf/deepseek-ai/deepseek-v4-flash-0731": "high",
-  "@cf/deepseek-ai/deepseek-v4-pro-0813": "high",
-  "@cf/zai-org/glm-5.3-flash": "max",
-  "@cf/zai-org/glm-5.2": "max",
+  "@cf/deepseek-ai/deepseek-v4.1-flash-1214": "high",
   "@cf/zai-org/glm-5.3": "max",
   "@cf/openai/gpt-oss-20b": "medium",
   "@cf/openai/gpt-oss-120b": "medium",
-  "@cf/moonshotai/kimi-k2.6": "high",
   "@cf/qwen/qwen3.8-27b": "xhigh",
 };
 const EFFORTS = {
-  "@cf/deepseek-ai/deepseek-v4-flash-0731": ["none", "low", "high", "max"],
-  "@cf/deepseek-ai/deepseek-v4-pro-0813": ["none", "low", "high", "max"],
+  "@cf/deepseek-ai/deepseek-v4.1-flash-1214": ["none", "low", "high", "max"],
   "@cf/google/gemma-4-26b-a4b-it": SCHEMA_EFFORTS,
   "@cf/zai-org/glm-4.7-flash": SCHEMA_EFFORTS,
-  "@cf/zai-org/glm-5.3-flash": ["low", "high", "max"],
-  "@cf/zai-org/glm-5.2": ["none", "high", "max"],
   "@cf/zai-org/glm-5.3": ["low", "high", "max"],
   "@cf/openai/gpt-oss-20b": SCHEMA_EFFORTS,
   "@cf/openai/gpt-oss-120b": SCHEMA_EFFORTS,
-  "@cf/moonshotai/kimi-k2.6": ["none", "high"],
-  "@cf/moonshotai/kimi-k2.7-code": SCHEMA_EFFORTS,
   "@cf/qwen/qwen3.8-27b": ["low", "medium", "xhigh"],
 };
 
 // Neurons per million output tokens, from Cloudflare's published per-model
 // rates. Used to show the most a reply can cost at a given token limit.
 const OUT_NEURONS_PER_M = {
-  "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b": 443756,
-  "@cf/deepseek-ai/deepseek-v4-flash-0731": 120000,
-  "@cf/deepseek-ai/deepseek-v4-pro-0813": 360000,
+  "@cf/deepseek-ai/deepseek-v4.1-flash-1214": 109091,
   "@cf/google/gemma-4-26b-a4b-it": 27273,
   "@cf/zai-org/glm-4.7-flash": 36400,
-  "@cf/zai-org/glm-5.3-flash": 45455,
-  "@cf/zai-org/glm-5.2": 400000,
   "@cf/zai-org/glm-5.3": 400000,
   "@cf/openai/gpt-oss-20b": 27273,
   "@cf/openai/gpt-oss-120b": 68182,
   "@cf/ibm-granite/granite-4.0-h-micro": 10158,
-  "@cf/moonshotai/kimi-k2.6": 363636,
-  "@cf/moonshotai/kimi-k2.7-code": 363636,
-  "@cf/meta/llama-3.2-1b-instruct": 18252,
-  "@cf/meta/llama-3.2-3b-instruct": 30475,
   "@cf/meta/llama-3.2-11b-vision-instruct": 61455,
   "@cf/moondream/moondream3.1-9B-A2B": 90909,
   "@cf/meta/llama-3.1-8b-fast-v2": 34868,
-  "@cf/meta/llama-3.1-8b-instruct-fp8": 26128,
   "@cf/meta/llama-4-scout-17b-16e-instruct": 77273,
   "@cf/meta/llama-3.1-70b-instruct-fp8-fast": 204805,
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast": 204805,
   // Mistral 7B v0.2 and both Gemmas publish no rate, so no maximum is shown.
   "@cf/mistralai/mistral-small-3.1-24b-instruct": 50488,
-  "@cf/nvidia/nemotron-3-120b-a12b": 136364,
-  "@cf/qwen/qwen3-30b-a3b-fp8": 30475,
   "@cf/qwen/qwen2.5-coder-32b-instruct": 90909,
   "@cf/qwen/qwen3.8-27b": 290909,
-  "@cf/qwen/qwq-32b": 90909,
   "@cf/aisingapore/gemma-sea-lion-v4-27b-it": 50488,
 };
 // The sampling parameters each model takes, as [minimum, maximum, default] —
@@ -2611,39 +2461,23 @@ const OUT_NEURONS_PER_M = {
 // limit only. max_tokens is the separate token limit and is not repeated here.
 export const SAMPLING_PARAMS = ["temperature", "top_p", "top_k", "seed", "repetition_penalty", "frequency_penalty", "presence_penalty"];
 const SAMPLING = {
-  "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b": { temperature: [0, 5, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
-  "@cf/deepseek-ai/deepseek-v4-flash-0731": { temperature: [0, 2, 1], top_p: [0.001, 1, 1], frequency_penalty: [-2, 2, 0], presence_penalty: [-2, 2, 0] },
-  "@cf/deepseek-ai/deepseek-v4-pro-0813": { temperature: [0, 2, 1], top_p: [0.001, 1, 1], frequency_penalty: [-2, 2, 0], presence_penalty: [-2, 2, 0] },
+  "@cf/deepseek-ai/deepseek-v4.1-flash-1214": { temperature: [0, 2, 1], top_p: [0.001, 1, 1], frequency_penalty: [-2, 2, 0], presence_penalty: [-2, 2, 0] },
   "@cf/google/gemma-4-26b-a4b-it": { temperature: [0, 2, 1], top_p: [0.001, 1, 1], frequency_penalty: [-2, 2, 0], presence_penalty: [-2, 2, 0] },
   "@cf/zai-org/glm-4.7-flash": { temperature: [0, 2, 1], top_p: [0.001, 1, 1], seed: [1, 9999999999, null], frequency_penalty: [-2, 2, 0], presence_penalty: [-2, 2, 0] },
-  "@cf/zai-org/glm-5.3-flash": { temperature: [0, 2, 1], top_p: [0.001, 1, 1], frequency_penalty: [-2, 2, 0], presence_penalty: [-2, 2, 0] },
-  "@cf/zai-org/glm-5.2": { temperature: [0, 2, 1], top_p: [0.001, 1, 1], seed: [1, 9999999999, null], frequency_penalty: [-2, 2, 0], presence_penalty: [-2, 2, 0] },
   "@cf/zai-org/glm-5.3": { temperature: [0, 2, 1], top_p: [0.001, 1, 1], frequency_penalty: [-2, 2, 0], presence_penalty: [-2, 2, 0] },
   "@cf/openai/gpt-oss-20b": { temperature: [0, 1, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.7, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
   "@cf/openai/gpt-oss-120b": { temperature: [0, 1.2, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.7, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
   "@cf/ibm-granite/granite-4.0-h-micro": { temperature: [0, 5, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
-  "@cf/moonshotai/kimi-k2.6": { temperature: [0, 2, 1], top_p: [0.001, 1, 1], frequency_penalty: [-2, 2, 0], presence_penalty: [-2, 2, 0] },
-  "@cf/moonshotai/kimi-k2.7-code": { temperature: [0, 2, 1], top_p: [0.001, 1, 1], frequency_penalty: [-2, 2, 0], presence_penalty: [-2, 2, 0] },
-  "@cf/meta/llama-3.2-1b-instruct": { temperature: [0, 5, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
   "@cf/meta/llama-3.2-11b-vision-instruct": { temperature: [0, 5, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [0, 2, null], presence_penalty: [0, 2, null] },
-  "@cf/meta/llama-3.2-3b-instruct": { temperature: [0, 2, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
-  "@cf/meta/llama-3.1-8b-instruct-fp8": { temperature: [0, 5, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
   "@cf/meta/llama-4-scout-17b-16e-instruct": { temperature: [0, 2, 0.15], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [0, 2, null], presence_penalty: [0, 2, null] },
   "@cf/meta/llama-3.1-70b-instruct-fp8-fast": { temperature: [0, 5, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast": { temperature: [0, 2, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
   "@cf/mistral/mistral-7b-instruct-v0.2-lora": { temperature: [0, 2, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
   "@cf/mistralai/mistral-small-3.1-24b-instruct": { temperature: [0, 5, 0.15], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [0, 2, null], presence_penalty: [0, 2, null] },
   "@cf/moondream/moondream3.1-9B-A2B": { temperature: [0, 2, 0.2], top_p: [0.001, 1, 0.9] },
-  "@cf/nvidia/nemotron-3-120b-a12b": { temperature: [0, 2, 1], top_p: [0.001, 1, 1], seed: [1, 9999999999, null], frequency_penalty: [-2, 2, 0], presence_penalty: [-2, 2, 0] },
-  "@cf/qwen/qwen3-30b-a3b-fp8": { temperature: [0, 2, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
   "@cf/qwen/qwen2.5-coder-32b-instruct": { temperature: [0, 5, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [0, 2, null], presence_penalty: [0, 2, null] },
   "@cf/qwen/qwen3.8-27b": { temperature: [0, 2, 1], top_p: [0.001, 1, 1], seed: [1, 9999999999, null], frequency_penalty: [-2, 2, 0], presence_penalty: [-2, 2, 0] },
-  "@cf/qwen/qwq-32b": { temperature: [0, 5, 0.15], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [0, 2, null], presence_penalty: [0, 2, null] },
-  "@cf/google/gemma-2b-it-lora": { temperature: [0, 5, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
-  "@cf/google/gemma-7b-it-lora": { temperature: [0, 5, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
   "@cf/aisingapore/gemma-sea-lion-v4-27b-it": { temperature: [0, 5, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0.05, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
-  "@cf/llava-hf/llava-1.5-7b-hf": { temperature: [null, null, null], top_p: [null, null, null], top_k: [null, null, null], seed: [null, null, null], repetition_penalty: [null, null, null], frequency_penalty: [null, null, null], presence_penalty: [null, null, null] },
-  "@cf/meta-llama/llama-2-7b-chat-hf-lora": { temperature: [0, 5, 0.6], top_p: [0.001, 1, null], top_k: [1, 50, null], seed: [1, 9999999999, null], repetition_penalty: [0, 2, null], frequency_penalty: [-2, 2, null], presence_penalty: [-2, 2, null] },
 };
 // A line under a field, where testing found more than the range says.
 const SAMPLING_NOTES = {
@@ -2659,12 +2493,10 @@ const SAMPLING_NOTES = {
   },
 };
 
-// Chat only. LLaVA's schema requires an image on every call and takes a single
-// prompt, so it cannot rewrite text alone for Improve; in the chat the
-// conversation goes to it as a transcript beside the image.
-const CHAT_ONLY_MODELS = [
-  { id: "@cf/llava-hf/llava-1.5-7b-hf", family: "LLaVA", label: "LLaVA 1.5 7B", format: "prompt", noStream: true, maxImages: 1, needsImage: true },
-];
+// Chat-only models (not offered for Improve). Empty since LLaVA 1.5 was
+// deprecated on 2026-11-20; the Worker's `format: "prompt"` path stays for any
+// future image-required prompt-style model.
+const CHAT_ONLY_MODELS = [];
 
 for (const m of [...IMPROVE_MODELS, ...CHAT_ONLY_MODELS, ...DESCRIBE_MODELS]) {
   m.canThink = THINKING.includes(m.id);
@@ -2679,7 +2511,7 @@ for (const m of [...IMPROVE_MODELS, ...CHAT_ONLY_MODELS, ...DESCRIBE_MODELS]) {
 // as a running caption rather than deltas, and a caption takes about half a
 // second (Cloudflare's Moondream 3.1 changelog), so there is nothing to gain.
 for (const m of DESCRIBE_MODELS) {
-  if (m.id.includes("llava") || m.id.includes("moondream")) m.noStream = true;
+  if (m.id.includes("moondream")) m.noStream = true;
 }
 
 export const IMPROVE_MODEL_IDS = new Set(IMPROVE_MODELS.map((m) => m.id));
@@ -2719,8 +2551,6 @@ export const EMBED_MODELS = [
   { id: "@cf/baai/bge-small-en-v1.5", label: "BGE Small EN v1.5", dims: 384, neuronsPerM: 1841, pooling: "cls" },
   { id: "@cf/baai/bge-base-en-v1.5", label: "BGE Base EN v1.5", dims: 768, neuronsPerM: 6058, pooling: "cls" },
   { id: "@cf/baai/bge-large-en-v1.5", label: "BGE Large EN v1.5", dims: 1024, neuronsPerM: 18582, pooling: "cls" },
-  // Beta and absent from the pricing table, so its rate is unknown here.
-  { id: "@cf/google/embeddinggemma-300m", label: "EmbeddingGemma 300M", dims: 768, neuronsPerM: null },
   { id: "@cf/pfnet/plamo-embedding-1b", label: "PLaMo Embedding 1B", dims: 2048, neuronsPerM: 1689 },
 ];
 export const EMBED_MODEL_IDS = new Set(EMBED_MODELS.map((m) => m.id));
@@ -2744,13 +2574,12 @@ export const TRANSLATE_LANGUAGES = [
 ];
 
 // Speech to text, for the chat's 🎤. Each takes the audio differently, per its
-// schema: Whisper and Whisper Tiny a list of byte values, Whisper Large v3
+// schema: Whisper a list of byte values, Whisper Large v3
 // Turbo base64, Nova-3 a stream with its content type. Deepgram Flux is left
 // out: Cloudflare serves it over a WebSocket only.
 export const STT_MODELS = [
   { id: "@cf/openai/whisper-large-v3-turbo", label: "Whisper Large v3 Turbo", audio: "base64" },
   { id: "@cf/openai/whisper", label: "Whisper", audio: "bytes" },
-  { id: "@cf/openai/whisper-tiny-en", label: "Whisper Tiny EN", audio: "bytes" },
   { id: "@cf/deepgram/nova-3", label: "Deepgram Nova-3", audio: "stream" },
 ];
 export const STT_MODEL_IDS = new Set(STT_MODELS.map((m) => m.id));
@@ -2766,7 +2595,7 @@ export const OTHER_TOOLS = [
   { id: "rerank", model: "@cf/baai/bge-reranker-base", label: "Rerank · BGE Reranker Base", input: "rerank" },
   { id: "watermark", model: "p-watermark", provider: "pruna", label: "Pruna watermark check · P-Watermark", input: "media" },
 ];
-export const DEFAULT_IMPROVE_MODEL = "@cf/meta/llama-3.2-3b-instruct";
+export const DEFAULT_IMPROVE_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 
 // Allow-list of valid model ids (used by the Worker to reject arbitrary models).
 export const MODEL_IDS = new Set(MODELS.map((m) => m.id));

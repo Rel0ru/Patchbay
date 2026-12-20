@@ -9,13 +9,13 @@ Cloudflare Workers — no server to maintain, no build step, no framework.
 | Provider | Models | Credentials |
 |----------|--------|-------------|
 | [Pruna AI](https://docs.api.pruna.ai/) | 34 | `PRUNA_API_KEY` |
-| [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/models/) | 13 | none |
+| [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/models/) | 9 | none |
 | [xAI (Grok)](https://docs.x.ai/) | 5 | `XAI_API_KEY` |
 
-A further 42 models run behind the prompt tools rather than appearing in the
-picker: 32 Workers AI models rewrite prompts, 33 hold the chat, 9 vision models
-caption images — all nine of which can also be shown the attached images in the
-chat, and eight of which can rewrite for Improve — 7 embedding models measure
+A further 25 models run behind the prompt tools rather than appearing in the
+picker: 18 Workers AI models rewrite prompts, 18 hold the chat, 6 vision models
+caption images — all six of which can also be shown the attached images in the
+chat, and all of which can rewrite for Improve — 6 embedding models measure
 text in the Embeddings panel, Pruna's `p-judger` scores an image against a
 prompt, and Pruna's `p-watermark` checks a file for Pruna's watermark.
 
@@ -103,15 +103,13 @@ part. The thread notes which images each message carried. The reply streams in
 as it is written; while it does, Send is Cancel, and a cancelled or failed
 message goes back into the box with its images ticked again. Any reply can be
 put in the prompt box on Create as one Undo step, and each shows the neurons it actually
-used, as reported by Cloudflare. It talks to Improve's 32 models plus LLaVA —
-every vision model the app has. Three of them take the
+used, as reported by Cloudflare. It talks to Improve's 18 models,
+which include every vision model the app has. Two of them take the
 conversation differently, per their schemas: Llama 3.2 Vision holds a real
-thread but takes one image beside it; Moondream (through its `query` mode) and
-LLaVA answer one question at a time, so the conversation goes to them as a
-transcript. All three take one image per message, so several ticked images go
-to them combined into one picture, each numbered as its chip is. LLaVA's
-schema requires an image on every call: it is in the chat but not in Improve,
-and it will not send without one ticked. Images sent to any tool are scaled to 1,024 pixels on the
+thread but takes one image beside it; Moondream (through its `query` mode)
+answers one question at a time, so the conversation goes to it as a
+transcript. Both take one image per message, so several ticked images go
+to them combined into one picture, each numbered as its chip is. Images sent to any tool are scaled to 1,024 pixels on the
 long edge first: a phone photo is several megabytes as base64, which was the
 slow part of every message on a mobile connection.
 
@@ -141,13 +139,12 @@ The ranges are what the service accepts, found by sending each end of every
 range to every Improve model (600 calls, 2026-10-13), not what the schemas
 say. Every model refuses `top_p` 0 and 2 and `repetition_penalty` 0; eight
 refuse `temperature` above 2 ("temperature must be in [0, 2]"); five refuse
-negative penalties. The newer chat models (DeepSeek V4, Gemma 4, GLM, Kimi,
-Nemotron, Qwen 3.8) take `temperature` 0–2, `top_p` 0.001–1 and penalties
+negative penalties. The newer chat models (DeepSeek V4.1, Gemma 4, GLM, Qwen 3.8) take `temperature` 0–2, `top_p` 0.001–1 and penalties
 −2–2, as in Thread. From Thread's own testing (reloru/Thread): GPT-OSS 20B and
 120B are held to `temperature` 1 and 1.2 and `repetition_penalty` 0.7 and up,
 past which replies came back empty or garbled; Granite and Mistral Small say
-that above about 2 replies turned to nonsense; and GLM 5.3, GLM 5.3 Flash,
-Gemma 4, DeepSeek V4 and Kimi offer no `seed`, which did not repeat a reply
+that above about 2 replies turned to nonsense; and GLM 5.3,
+Gemma 4 and DeepSeek V4.1 offer no `seed`, which did not repeat a reply
 there. Llama 3.1 8B Fast v2 has no schema and takes the token limit only.
 The Worker drops a value outside a model's range rather than send it to be
 refused.
@@ -175,8 +172,8 @@ server-sent events, following Cloudflare's guidance to stream "especially for
 larger models or reasoning models": a ping at once and every 10 seconds, the
 text as it arrives, then the result. `env.AI.run()` takes no timeout of its
 own, so the deadline is kept on silence rather than on the total: the Worker
-gives up when the model sends nothing for 60 seconds (120 for LLaVA and
-Moondream, which answer in one piece), and the browser gives up after 60
+gives up when the model sends nothing for 60 seconds (120 for
+Moondream, which answers in one piece), and the browser gives up after 60
 seconds with no word at all, which only a lost connection explains. A long
 answer that keeps arriving is never cut off. Translate, speech to text,
 Embeddings, Other and Judge are one-shot calls with a 60-second deadline (120
@@ -201,8 +198,8 @@ it into the chat box — added, not sent, so it can be corrected first. Tap
 *Stop* to stop. Where a browser cannot record, it opens a picker for a recording
 instead. The model is chosen in *How the tools work*, from the chat's *Tune* or
 the *Speech to text* tab: Whisper Large v3 Turbo (the
-default), Whisper, Whisper Tiny EN or Deepgram Nova-3, each sent the audio in
-the form its schema documents. All four transcribed both an iPhone-style
+default), Whisper or Deepgram Nova-3, each sent the audio in
+the form its schema documents. All three transcribed both an iPhone-style
 AAC/MP4 clip and a WebM/Opus clip in testing. Deepgram Flux is not offered:
 Cloudflare serves it over a WebSocket only.
 
@@ -606,20 +603,20 @@ before then are what these two can use.
 The remaining variants accept HuggingFace URLs, and `z-image-turbo-lora` accepts
 any host.
 
-### Cloudflare Workers AI (13)
+### Cloudflare Workers AI (9)
 
 `cf-flux-1-schnell`, `cf-flux-2-klein-4b`, `cf-flux-2-klein-9b`, `cf-flux-2-dev`,
-`cf-lucid-origin`, `cf-phoenix-1`, `cf-sdxl-base`, `cf-sdxl-lightning`,
-`cf-dreamshaper-8`, `cf-sd15-inpainting`, `cf-aura-2-en`, `cf-aura-2-es`, `cf-aura-1`
+`cf-lucid-origin`, `cf-phoenix-1`, `cf-aura-2-en`, `cf-aura-2-es`, `cf-aura-1`
 
 These run on Cloudflare's GPUs through the `AI` binding and need no key of their
 own. The free allowance is 10,000 neurons per day; `/api/neurons` reports
 consumption against it.
 
-`cf-sd15-img2img` was removed on 2026-09-23: the account is refused it with
-`403 / 5018`, and Cloudflare no longer lists it. That left SD 1.5 Inpainting
-alone under Workers AI Image editing, so it is filed with the other Workers AI
-image models instead.
+Cloudflare deprecated Stable Diffusion XL Base, SDXL Lightning, DreamShaper 8 LCM
+and SD 1.5 Inpainting on 2026-11-20 (suggested replacement: FLUX.2 [klein] 9B),
+so they were removed, along with `cf-sd15-img2img` (removed 2026-09-23: `403 /
+5018`). The app has no Workers AI inpainting model now; FLUX.2 [klein] edits
+from reference images.
 
 **Text to speech.** Deepgram's Aura-2 (English and Spanish) and Aura-1 turn
 text into an MP3, which plays in the output panel and can be saved or sent
@@ -629,17 +626,23 @@ speaks the text and attaches the result as that field's file. Aura bills per
 character — about 2,727 neurons per 1,000 characters for Aura-2 and half that
 for Aura-1, so a 1,000-character script is over a quarter of the daily free
 allowance — and the estimate under the text follows it as you type.
-MeloTTS is documented but not offered: on 2026-09-23 it answered every call
-with `500 / 3043: Internal server error`. Generated audio is not kept in the
+MeloTTS is not offered: it answered every call with `500 / 3043` on
+2026-09-23, and Cloudflare deprecated it on 2026-11-20 (replacement: Aura-2 English). Generated audio is not kept in the
 Recent strip, which holds images and video only.
 
-**Workers Paid models.** Cloudflare gates seven Workers AI models behind the
-paid plan, all of them chat models: DeepSeek V4 Flash and Pro, GLM 5.2, 5.3
-and 5.3 Flash, Kimi K2.6 and K2.7 Code. They sit behind Improve, and GLM 5.3
-Flash and Kimi K2.7 Code behind Describe too; their notes say *Workers Paid*.
-They draw on the same neuron allowance as everything else. Kimi K2.6 is
-deliberately not offered for Describe — on an image it ran past a
-4,000-token budget without finishing, at about 15% of the daily allowance.
+**Workers Paid models.** Cloudflare gates some Workers AI models behind the
+paid plan, all of them chat models: DeepSeek V4.1 Flash (1214) and GLM 5.3.
+They sit behind Improve; their notes say *Workers Paid*. They draw on the same
+neuron allowance as everything else. DeepSeek V4.1 Flash is vision-capable but
+not yet offered for Describe: its image behaviour is untested here.
+
+Cloudflare deprecated 16 chat models on 2026-11-20 and they were removed:
+DeepSeek R1 Distill Qwen 32B, DeepSeek V4 Flash (0731) and Pro (0813), Nemotron
+3 120B, QwQ 32B, Qwen3 30B A3B, Kimi K2.6 and K2.7 Code, GLM 5.2 and 5.3 Flash,
+Llama 3.2 1B and 3B, Llama 3.1 8B Instruct FP8, Gemma 2B and 7B (LoRA) and Llama
+2 7B Chat LoRA — plus LLaVA 1.5 7B (Describe, chat), Whisper Tiny EN
+(speech to text) and EmbeddingGemma 300M (its replacement is not out yet). The
+Improve default is now Gemma 4 26B A4B and the Describe default Moondream 3.1.
 
 Several of the newer reasoning models need a request knob to return anything
 at all within budget — thinking switched off, or a low reasoning effort — and
@@ -667,9 +670,7 @@ carries the `model` that actually answered. As checked on 2026-09-23:
 - Mistral Small 3.1 is not flagged as vision in the model API, but its
   catalogue page says it is and it read a test image correctly, so it is
   offered for images.
-- Mistral 7B v0.2, Gemma 2B, Gemma 7B and EmbeddingGemma have no published
-  rate. Measured once each: Gemma 2B about 1 neuron per token, Gemma 7B and
-  Mistral 7B v0.2 near zero; EmbeddingGemma reports no usage.
+- Mistral 7B v0.2 has no published rate; measured once, near zero neurons.
 - Reasoning effort is offered per model with exactly the values Cloudflare
   lists for it; a value outside that list is rewritten on Cloudflare's side,
   and GLM 5.3 turns "medium" into "max".

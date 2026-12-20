@@ -1966,7 +1966,7 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
   check("with the prompt box unticked and no image ticked, neither is sent", !("prompt" in sent) && !("images" in sent), JSON.stringify(Object.keys(sent)));
   await page.check("#chat-prompt");
 
-  await page.selectOption("#chat-model", "@cf/meta/llama-3.2-3b-instruct");
+  await page.selectOption("#chat-model", "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
   await page.waitForTimeout(150);
   check("a model that cannot see says so while an image is attached", (await page.locator("#chat-note").textContent()).includes("can't see images"));
 
@@ -2278,7 +2278,7 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
   );
   check("and the prompt text only", !("kind" in sent) && !("hasImage" in sent), JSON.stringify(Object.keys(sent)));
 
-  await pickImprove(page, "@cf/meta/llama-3.2-3b-instruct");
+  await pickImprove(page, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
   await page.waitForTimeout(150);
   await page.locator("#improve-settings").click();
   check("a model without thinking has no switch for it", (await page.locator(".settings-thinking").count()) === 0 && (await page.locator(".settings-effort").count()) === 0);
@@ -2387,7 +2387,7 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
     String(ids.filter((id) => !(stored.models[id] && stored.models[id].system)).length)
   );
   check("and a model's own settings were kept", stored.models["@cf/zai-org/glm-5.3"].maxTokens === 700);
-  await pickImprove(page, "@cf/meta/llama-3.2-3b-instruct");
+  await pickImprove(page, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
   await page.locator("#improve-settings").click();
   await page.fill(".settings-system", "Only for Llama 3B.");
   await page.locator("#sheet-improve .instr-save").click();
@@ -2521,29 +2521,23 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
     "Improve offers Llama 3.2 Vision and Moondream",
     improveIds.includes("@cf/meta/llama-3.2-11b-vision-instruct") && improveIds.includes("@cf/moondream/moondream3.1-9B-A2B")
   );
-  check("but not LLaVA, which cannot run without an image", !improveIds.includes("@cf/llava-hf/llava-1.5-7b-hf"));
+  check("and not LLaVA, which is deprecated", !improveIds.includes("@cf/llava-hf/llava-1.5-7b-hf"));
   const chatOpts = await page.locator("#chat-model option").evaluateAll((os) => os.map((o) => o.textContent));
-  check("the chat offers all nine vision models, marked as such", chatOpts.filter((t) => t.includes("(vision)")).length === 9, JSON.stringify(chatOpts.filter((t) => t.includes("(vision)"))));
+  check("the chat offers all six vision models, marked as such", chatOpts.filter((t) => t.includes("(vision)")).length === 6, JSON.stringify(chatOpts.filter((t) => t.includes("(vision)"))));
 
   await page.selectOption("#model-select", "p-image-edit");
   await page.waitForTimeout(200);
   await page.locator("#tab-lab").click();
-  await page.selectOption("#chat-model", "@cf/llava-hf/llava-1.5-7b-hf");
-  await page.fill("#chat-input", "what is this?");
-  await page.locator("#chat-send").click();
-  await page.waitForTimeout(300);
-  check(
-    "LLaVA with no image says so and sends nothing",
-    (await page.locator("#chat-note").textContent()).includes("needs an image") && (await page.locator(".chat-msg").count()) === 0,
-    await page.locator("#chat-note").textContent()
-  );
   await page.locator("#tab-create").click();
   const other = join(dir, "other.png");
   writeFileSync(other, PNG);
   await page.setInputFiles(".file-input", [imgPath, other]);
   await page.waitForFunction(() => document.querySelectorAll(".section-inputs .thumbs .thumb img").length === 2);
   await page.locator("#tab-lab").click();
+  await page.selectOption("#chat-model", "@cf/moondream/moondream3.1-9B-A2B");
+  await page.waitForTimeout(150);
   check("two ticked images for a one-image model are to be combined", (await page.locator("#chat-note").textContent()).includes("combined"));
+  await page.fill("#chat-input", "what are these?");
   await page.locator("#chat-send").click();
   await page.waitForSelector(".chat-msg.assistant:not(.pending)");
   const sent = await (await page.request.get(BASE + "__chat")).json();
@@ -2563,7 +2557,7 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
   const page = await open(context);
   await page.selectOption("#model-select", "p-image");
   await page.waitForTimeout(200);
-  await pickImprove(page, "@cf/meta/llama-3.2-3b-instruct");
+  await pickImprove(page, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
   await page.locator("#improve-settings").click();
   const all = ["max_tokens", "temperature", "top_p", "top_k", "seed", "repetition_penalty", "frequency_penalty", "presence_penalty"];
   check("a Llama model offers every setting it takes", JSON.stringify(await page.locator("#sheet-improve .sampling-name").allTextContents()) === JSON.stringify(all));
@@ -2598,7 +2592,7 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
     (await page.getAttribute(".settings-frequency-penalty", "min")) === "0" &&
       !(await page.locator("#sheet-improve .penalty-note").textContent()).includes("frequency")
   );
-  await page.selectOption("#improve-model", "@cf/meta/llama-3.2-3b-instruct");
+  await page.selectOption("#improve-model", "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
   await page.waitForTimeout(150);
   await page.fill(".settings-temperature", "0.3");
   await page.fill(".settings-top-k", "12");
