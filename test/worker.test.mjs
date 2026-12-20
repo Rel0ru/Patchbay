@@ -190,11 +190,11 @@ test("Describe ignores a question and always captions", async () => {
   // prompt must not turn a caption into an answer about what was asked for.
   const seen = await describeWith({
     image_b64: PIXEL,
-    model: "@cf/llava-hf/llava-1.5-7b-hf",
+    model: "@cf/meta/llama-4-scout-17b-16e-instruct",
     question: "does this match?",
     prompt: "a neon cat on a rooftop",
   });
-  assert.doesNotMatch(seen.input.prompt, /neon cat|does this match/);
+  assert.doesNotMatch(seen.input.messages[0].content[0].text, /neon cat|does this match/);
 });
 
 test("a chat vision model gets the image as an image_url part beside the text", async () => {
@@ -215,16 +215,13 @@ test("a vision model with thinking off says so, and one with an effort sends it"
   // Without these, both returned null content at their token budgets.
   const qwen = await describeWith({ image_b64: PIXEL, model: "@cf/qwen/qwen3.8-27b" });
   assert.deepEqual(qwen.input.chat_template_kwargs, { enable_thinking: false });
-  const glm = await describeWith({ image_b64: PIXEL, model: "@cf/zai-org/glm-5.3-flash" });
-  assert.equal(glm.input.reasoning_effort, "low");
-  assert.equal(glm.input.max_tokens, 3072);
+  const gemma = await describeWith({ image_b64: PIXEL, model: "@cf/google/gemma-4-26b-a4b-it" });
+  assert.deepEqual(gemma.input.chat_template_kwargs, { enable_thinking: false });
+  assert.equal(gemma.input.max_tokens, 1024);
 });
 
 test("Describe's instruction is editable, for every kind of vision model", async () => {
   const settings = { system: "Name the colours only." };
-  const llava = await describeWith({ image_b64: PIXEL, model: "@cf/llava-hf/llava-1.5-7b-hf", settings });
-  assert.equal(llava.input.prompt, "Name the colours only.");
-  assert.equal(llava.input.stream, undefined, "LLaVA ignores stream, so it is never asked to");
   const scout = await describeWith({ image_b64: PIXEL, model: "@cf/meta/llama-4-scout-17b-16e-instruct", settings: { ...settings, maxTokens: 300 } });
   assert.equal(scout.input.messages[0].content[0].text, "Name the colours only.");
   assert.equal(scout.input.max_tokens, 300);
@@ -247,12 +244,12 @@ const improveWith = async (model, settings) => {
 };
 
 test("Improve sends each model's reasoning knobs and nothing to models without them", async () => {
-  const kimi = await improveWith("@cf/moonshotai/kimi-k2.6");
-  assert.deepEqual(kimi.input.chat_template_kwargs, { enable_thinking: false });
-  assert.equal(kimi.input.max_tokens, 1500);
+  const gemma = await improveWith("@cf/google/gemma-4-26b-a4b-it");
+  assert.deepEqual(gemma.input.chat_template_kwargs, { enable_thinking: false });
+  assert.equal(gemma.input.max_tokens, 320);
   const glm = await improveWith("@cf/zai-org/glm-5.3");
   assert.equal(glm.input.reasoning_effort, "low");
-  const llama = await improveWith("@cf/meta/llama-3.2-3b-instruct");
+  const llama = await improveWith("@cf/meta/llama-3.3-70b-instruct-fp8-fast");
   assert.equal(llama.input.max_tokens, 320);
   assert.equal(llama.input.chat_template_kwargs, undefined);
   assert.equal(llama.input.reasoning_effort, undefined);
@@ -305,7 +302,7 @@ const chatWith = async (body, chunks = [{ choices: [{ delta: { content: "a reply
 
 test("chat sends the system instruction and the whole thread, and reports neurons", async () => {
   const { seen, status, body } = await chatWith({
-    model: "@cf/meta/llama-3.2-3b-instruct",
+    model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     messages: [
       { role: "user", content: "hi" },
       { role: "assistant", content: "hello" },
@@ -321,9 +318,9 @@ test("chat sends the system instruction and the whole thread, and reports neuron
 });
 
 test("chat streams the reply as it arrives, with reasoning kept out of it", async () => {
-  // DeepSeek R1 writes its thinking inline, and the <think> tag can arrive split.
+  // Distill-style models write their thinking inline, and the <think> tag can arrive split.
   const inline = await chatWith(
-    { model: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", messages: [{ role: "user", content: "hi" }] },
+    { model: "@cf/qwen/qwen3.8-27b", messages: [{ role: "user", content: "hi" }] },
     [{ response: "<thi" }, { response: "nk>pondering" }, { response: "</think>Hel" }, { response: "lo" }, { response: "", usage: { neurons: 4 } }, "[DONE]"]
   );
   assert.equal(inline.events[0].event, "ping", "a ping goes out before anything else");
@@ -353,7 +350,7 @@ test("chat streams the reply as it arrives, with reasoning kept out of it", asyn
 test("a model that goes quiet ends the chat with an error instead of hanging", async () => {
   const silent = { run: async () => new ReadableStream({ start() {} }) };
   const aiEnv = { ...env, AI: silent, MODEL_IDLE_MS: "60" };
-  const res = await postTool("/api/chat", { model: "@cf/meta/llama-3.2-3b-instruct", messages: [{ role: "user", content: "hi" }] }, aiEnv);
+  const res = await postTool("/api/chat", { model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", messages: [{ role: "user", content: "hi" }] }, aiEnv);
   const end = outcome(await readEvents(res));
   assert.equal(end.event, "error");
   assert.match(end.data.error, /stopped responding/);
@@ -391,7 +388,7 @@ test("chat puts the prompt and image on the newest message only", async () => {
 
 test("chat never hands an image to a model that cannot see", async () => {
   const { seen, body } = await chatWith({
-    model: "@cf/meta/llama-3.2-3b-instruct",
+    model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     messages: [{ role: "user", content: "look" }],
     image_b64: PIXEL,
   });
@@ -423,20 +420,11 @@ test("the three single-question vision models hold the chat too", async () => {
   assert.equal(moon.seen.input.image, "data:image/png;base64," + PIXEL);
   assert.equal(moon.seen.input.stream, false);
   assert.equal(moon.body.reply, "Apple.");
-
-  // LLaVA: the same transcript, and an image it cannot do without.
-  const llava = await chatWith({ model: "@cf/llava-hf/llava-1.5-7b-hf", messages: thread, images: [{ b64: PIXEL }, { b64: PIXEL }] }, [], {}, { description: "Cherry." });
-  assert.match(llava.seen.input.prompt, /Assistant:$/);
-  assert.ok(Array.isArray(llava.seen.input.image));
-  assert.equal(llava.body.sawImages, 1, "a one-image model is handed one");
-  const noImage = await chatWith({ model: "@cf/llava-hf/llava-1.5-7b-hf", messages: thread });
-  assert.equal(noImage.status, 400);
-  assert.match(noImage.body.error, /needs an image/);
 });
 
 test("sampling settings reach the model only where its schema takes them, within its range", async () => {
   const sampling = { temperature: 0.3, top_p: 0.9, top_k: 20.4, seed: 7, repetition_penalty: 1.1, frequency_penalty: 0.5, presence_penalty: 0.2 };
-  const llama = await chatWith({ model: "@cf/meta/llama-3.2-3b-instruct", messages: [{ role: "user", content: "hi" }], settings: sampling });
+  const llama = await chatWith({ model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", messages: [{ role: "user", content: "hi" }], settings: sampling });
   assert.equal(llama.seen.input.temperature, 0.3);
   assert.equal(llama.seen.input.top_k, 20, "top_k is a whole number");
   assert.equal(llama.seen.input.seed, 7);
@@ -447,7 +435,7 @@ test("sampling settings reach the model only where its schema takes them, within
   assert.equal(glm.seen.input.top_k, undefined);
   assert.equal(glm.seen.input.repetition_penalty, undefined);
   // Outside the documented range (temperature 0–5) is dropped, not clamped.
-  const hot = await chatWith({ model: "@cf/meta/llama-3.2-3b-instruct", messages: [{ role: "user", content: "hi" }], settings: { temperature: 9, top_p: "x" } });
+  const hot = await chatWith({ model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", messages: [{ role: "user", content: "hi" }], settings: { temperature: 9, top_p: "x" } });
   assert.equal(hot.seen.input.temperature, undefined);
   assert.equal(hot.seen.input.top_p, undefined);
   // Moondream's query form takes temperature and top_p only.
@@ -464,7 +452,7 @@ test("Improve runs Moondream through its query mode, on text alone", async () =>
   assert.match(seen.input.question, /Text:\na old lighthouse$/);
   assert.equal(seen.input.image, undefined);
   assert.equal(outcome(await readEvents(res)).data.prompt, "An old lighthouse.");
-  // LLaVA needs an image on every call, so Improve does not offer it.
+  // A model that has left the catalogue (LLaVA 1.5, deprecated 2026-11-20) falls back to the default.
   let fell = null;
   const env2 = { ...env, AI: fakeAI([{ response: "x" }, "[DONE]"], null, (s) => (fell = s)) };
   await (await postTool("/api/improve-prompt", { prompt: "a cat", model: "@cf/llava-hf/llava-1.5-7b-hf" }, env2)).text();
@@ -512,7 +500,7 @@ test("settings from the ⚙ panel reach the model, within bounds", async () => {
 
   // Llama takes neither switch, so they are not sent even when asked for.
   const llama = await chatWith({
-    model: "@cf/meta/llama-3.2-3b-instruct",
+    model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     messages: [{ role: "user", content: "hi" }],
     settings: { thinking: false, effort: "low", maxTokens: 5 },
   });
@@ -522,9 +510,9 @@ test("settings from the ⚙ panel reach the model, within bounds", async () => {
 });
 
 test("Improve takes a custom instruction and still falls back to the default", async () => {
-  const custom = await improveWith("@cf/meta/llama-3.2-3b-instruct", { system: "Haiku." });
+  const custom = await improveWith("@cf/meta/llama-3.3-70b-instruct-fp8-fast", { system: "Haiku." });
   assert.equal(custom.input.messages[0].content, "Haiku.");
-  const plain = await improveWith("@cf/meta/llama-3.2-3b-instruct");
+  const plain = await improveWith("@cf/meta/llama-3.3-70b-instruct-fp8-fast");
   assert.match(plain.input.messages[0].content, /You rewrite prompts for an image-editing model/);
 });
 
@@ -590,20 +578,6 @@ test("the Other tools send their documented inputs", async () => {
   assert.deepEqual(img.seen.input, { image: [9] });
   const unknown = await runWith("/api/other", { tool: "nope" }, {});
   assert.equal(unknown.status, 400);
-});
-
-test("a model with no system role gets the instruction in the user message", async () => {
-  let seen = null;
-  const aiEnv = { ...env, AI: fakeAI([{ response: "Sure, here is the rewritten text:\n\nAn old lighthouse." }, "[DONE]"], null, (s) => (seen = s.input)) };
-  const res = await postTool("/api/improve-prompt", { prompt: "a old lighthouse", model: "@cf/google/gemma-7b-it-lora" }, aiEnv);
-  assert.equal(seen.messages.length, 1);
-  assert.equal(seen.messages[0].role, "user");
-  assert.match(seen.messages[0].content, /You rewrite prompts for an image-editing model[\s\S]*Text:\na old lighthouse$/);
-  assert.deepEqual(outcome(await readEvents(res)).data, { prompt: "An old lighthouse.", neurons: null }, "the 'Sure, here is' line is dropped");
-
-  const chat = await chatWith({ model: "@cf/google/gemma-7b-it-lora", messages: [{ role: "user", content: "hi" }] });
-  assert.equal(chat.seen.input.messages[0].role, "user");
-  assert.match(chat.seen.input.messages[0].content, /refine prompts[\s\S]*\n\nhi$/);
 });
 
 test("/api/generate rejects a model outside the catalogue", async () => {
