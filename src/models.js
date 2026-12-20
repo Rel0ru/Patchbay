@@ -724,7 +724,11 @@ export const MODELS = [
         name: "mask_image",
         label: "Edit mask",
         type: "image",
-        help: "White marks the area to edit. Needs exactly one image above, and makes the edit precise.",
+        // The browser paints this one on the image named here (see
+        // openMaskEditor in public/app.js) and sends it as a PNG the size of
+        // that image, white where it is to change and black elsewhere.
+        maskFor: "images",
+        help: "White marks the area to edit. Draw it on the image above, or choose your own file the same size. Needs exactly one image above, and makes the edit precise.",
       },
       {
         name: "style_image",

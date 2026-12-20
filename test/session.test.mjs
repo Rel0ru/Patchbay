@@ -3384,6 +3384,102 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
     JSON.stringify(tidy)
   );
 
+  // The mask editor: paint the edit area on the picture, get a white-on-black
+  // PNG the picture's own size back as the mask upload.
+  const photoUrl = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 120;
+    c.height = 80;
+    const x = c.getContext("2d");
+    x.fillStyle = "#3a7bd5";
+    x.fillRect(0, 0, 120, 80);
+    return c.toDataURL("image/png");
+  });
+  const photoPath = join(dir, "photo.png");
+  writeFileSync(photoPath, Buffer.from(photoUrl.split(",")[1], "base64"));
+  const drawBtn = page.getByRole("button", { name: /Draw mask|Redraw mask/ });
+  check("Draw mask waits for the picture to edit", await drawBtn.isDisabled());
+  await page.locator('.opt-row:has-text("Image(s) to edit") .file-input').setInputFiles(photoPath);
+  await page.waitForFunction(() => (uploads.images || []).some((u) => u.url));
+  check("and is on once there is one", await drawBtn.isEnabled());
+  await page.selectOption('#gen-form [data-field="mode"]', "speed");
+  await drawBtn.click();
+  await page.waitForSelector(".maskdlg");
+  check("opening it shows the picture and the tools", (await page.locator(".maskdlg-canvas").count()) === 1 && (await page.locator(".maskdlg button", { hasText: "Invert" }).count()) === 1);
+  check("Use mask is off until something is painted", await page.locator(".maskdlg-top button", { hasText: "Use mask" }).isDisabled());
+  await page.keyboard.press("Escape");
+  check("Escape closes it and attaches nothing", (await page.locator(".maskdlg").count()) === 0 && !(await page.evaluate(() => (uploads.mask_image || []).length)));
+  await drawBtn.click();
+  await page.waitForSelector(".maskdlg");
+  const box = await page.locator(".maskdlg-canvas").boundingBox();
+  await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 6 });
+  await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.5, { steps: 6 });
+  await page.mouse.up();
+  const tinted = await page.evaluate(() => {
+    const c = document.querySelector(".maskdlg-canvas");
+    const d = c.getContext("2d").getImageData(Math.round(c.width * 0.5), Math.round(c.height * 0.5), 1, 1).data;
+    const e = c.getContext("2d").getImageData(2, 2, 1, 1).data;
+    return { painted: d[3], bare: e[3] };
+  });
+  check("dragging tints the area under the finger and nothing else", tinted.painted === 255 && tinted.bare === 0, JSON.stringify(tinted));
+  await page.locator(".maskdlg-tools button", { hasText: "Undo" }).click();
+  check("Undo takes the stroke back off", await page.locator(".maskdlg-top button", { hasText: "Use mask" }).isDisabled());
+  await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.5, { steps: 8 });
+  await page.mouse.up();
+  await page.locator(".maskdlg-top button", { hasText: "Use mask" }).click();
+  await page.waitForFunction(() => (uploads.mask_image || []).some((u) => u.url));
+  check("Use mask closes it", (await page.locator(".maskdlg").count()) === 0);
+  const made = await page.evaluate(async () => {
+    const u = uploads.mask_image[0];
+    const bmp = await createImageBitmap(u.file);
+    const c = document.createElement("canvas");
+    c.width = bmp.width;
+    c.height = bmp.height;
+    const x = c.getContext("2d");
+    x.drawImage(bmp, 0, 0);
+    const px = (fx, fy) => Array.from(x.getImageData(Math.round(bmp.width * fx), Math.round(bmp.height * fy), 1, 1).data);
+    return {
+      type: u.file.type,
+      w: bmp.width,
+      h: bmp.height,
+      middle: px(0.5, 0.5),
+      corner: px(0.02, 0.02),
+      below: px(0.5, 0.9),
+      forPicture: u.maskSource === uploads.images[0],
+      sent: buildInput().input.mask_image,
+      mode: document.querySelector('#gen-form [data-field="mode"]').value,
+    };
+  });
+  check("the mask is a PNG the picture's size", made.type === "image/png" && made.w === 120 && made.h === 80, JSON.stringify(made));
+  check("white where painted, black elsewhere", made.middle[0] === 255 && made.middle[1] === 255 && made.corner[0] === 0 && made.below[0] === 0, JSON.stringify(made));
+  check("and goes out as mask_image", typeof made.sent === "string" && made.sent.length > 0, String(made.sent));
+  check("Quality is set for it, which a masked edit needs", made.mode === "quality", made.mode);
+  check("the button now offers a redraw", (await drawBtn.textContent()) === "Redraw mask");
+  const shapes = await page.evaluate(() => {
+    const px = (c, fx, fy) => Array.from(c.getContext("2d").getImageData(Math.round(c.width * fx), Math.round(c.height * fy), 1, 1).data.slice(0, 3));
+    const dot = { erase: false, size: 0.3, pts: [[0.5, 0.5]] };
+    const inverted = maskCanvas([dot, { invert: true }], 120, 80);
+    const erased = maskCanvas([dot, { ...dot, erase: true }], 120, 80);
+    const huge = maskCanvas([dot], 8000, 6000);
+    return {
+      invCentre: px(inverted, 0.5, 0.5),
+      invCorner: px(inverted, 0.02, 0.02),
+      erased: px(erased, 0.5, 0.5),
+      hugeW: huge.width,
+      hugeH: huge.height,
+    };
+  });
+  check("Invert swaps the painted and the bare", shapes.invCentre[0] === 0 && shapes.invCorner[0] === 255, JSON.stringify(shapes));
+  check("Erase paints the stroke back out", shapes.erased[0] === 0, JSON.stringify(shapes));
+  check("a picture past 4096 px keeps its shape at 4096", shapes.hugeW === 4096 && shapes.hugeH === 3072, JSON.stringify(shapes));
+  await page.locator('.opt-row:has-text("Image(s) to edit") .thumb .rm').click();
+  check("taking the picture away takes its mask with it", (await page.evaluate(() => (uploads.mask_image || []).length)) === 0);
+  check("and the button waits again", await drawBtn.isDisabled());
+
   await page.close();
   await context.close();
 }

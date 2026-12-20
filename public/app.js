@@ -1182,10 +1182,264 @@ function fileNoun(f) {
   return "file";
 }
 
+// ---------------------------------------------------------------------------
+// Mask editor: paints the edit area for a masked edit (p-image-2's mask_image,
+// white = change) on top of the image being edited, in a full-screen sheet.
+// The strokes are kept as vectors in 0-1 coordinates of the picture, so the
+// same list paints the tinted overlay on screen and the black-and-white PNG
+// that is sent, at whatever size each needs, and Undo is just dropping the
+// last one.
+// ---------------------------------------------------------------------------
+const MASK_MAX_PX = 4096; // long edge of the PNG sent; larger pictures keep their shape, scaled down
+const MASK_VIEW_PX = 1600; // long edge of the canvas painted on screen
+const MASK_TINT = "#ff3d7f";
+
+// One stroke, or the part of it from point `from` on: a round-capped line
+// through its points, a dot when it has one. Ink and compositing are set by
+// the caller.
+function maskStroke(ctx, op, W, H, long, from = 0) {
+  const p = op.pts;
+  const a = Math.max(0, from - 1);
+  ctx.lineWidth = op.size * long;
+  ctx.lineCap = ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(p[a][0] * W, p[a][1] * H);
+  if (p.length === 1) ctx.lineTo(p[0][0] * W + 0.01, p[0][1] * H);
+  for (let i = a + 1; i < p.length; i++) ctx.lineTo(p[i][0] * W, p[i][1] * H);
+  ctx.stroke();
+}
+
+function maskInk(ctx, op, forExport) {
+  ctx.globalCompositeOperation = !forExport && op.erase ? "destination-out" : "source-over";
+  ctx.strokeStyle = forExport ? (op.erase ? "#000" : "#fff") : MASK_TINT;
+}
+
+// Every operation in order onto ctx (W x H). On screen: the tint where the
+// mask is white, nothing elsewhere. For export: white on black. Invert flips
+// whatever is there ("xor" over the tint, "difference" with white).
+function paintMaskOps(ctx, ops, W, H, forExport) {
+  const long = Math.max(W, H);
+  ctx.save();
+  if (forExport) {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, W, H);
+  } else {
+    ctx.clearRect(0, 0, W, H);
+  }
+  for (const op of ops) {
+    if (op.invert) {
+      ctx.globalCompositeOperation = forExport ? "difference" : "xor";
+      ctx.fillStyle = forExport ? "#fff" : MASK_TINT;
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      maskInk(ctx, op, forExport);
+      maskStroke(ctx, op, W, H, long);
+    }
+  }
+  ctx.restore();
+}
+
+// The PNG for `ops` at the picture's own shape: its pixel size, or scaled to
+// MASK_MAX_PX on the long edge when larger.
+function maskCanvas(ops, nw, nh) {
+  const k = Math.min(1, MASK_MAX_PX / Math.max(nw, nh));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(nw * k));
+  c.height = Math.max(1, Math.round(nh * k));
+  paintMaskOps(c.getContext("2d"), ops, c.width, c.height, true);
+  return c;
+}
+
+// Opens the editor over `file` (the picture to edit). Resolves to a PNG File,
+// or null when cancelled. Rejects when the picture cannot be read.
+async function openMaskEditor(file) {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.src = url;
+  try {
+    await img.decode();
+  } catch {
+    URL.revokeObjectURL(url);
+    throw new Error("Could not read that image to draw on it");
+  }
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
+  const vk = Math.min(1, MASK_VIEW_PX / Math.max(nw, nh));
+  const VW = Math.max(1, Math.round(nw * vk));
+  const VH = Math.max(1, Math.round(nh * vk));
+  const VL = Math.max(VW, VH);
+
+  const mk = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    if (tag === "button") n.type = "button";
+    return n;
+  };
+  const root = mk("div", "maskdlg");
+  root.setAttribute("role", "dialog");
+  root.setAttribute("aria-modal", "true");
+  root.setAttribute("aria-label", "Draw the edit mask");
+  const top = mk("div", "maskdlg-top");
+  const cancel = mk("button", "secondary", "Cancel");
+  const title = mk("span", "maskdlg-title", "Paint where it should change");
+  const done = mk("button", "", "Use mask");
+  done.disabled = true;
+  top.append(cancel, title, done);
+
+  const stage = mk("div", "maskdlg-stage");
+  const wrap = mk("div", "maskdlg-wrap");
+  img.className = "maskdlg-img";
+  img.alt = "";
+  img.draggable = false;
+  const view = mk("canvas", "maskdlg-canvas");
+  view.width = VW;
+  view.height = VH;
+  wrap.append(img, view);
+  stage.appendChild(wrap);
+
+  const tools = mk("div", "maskdlg-tools");
+  const seg = mk("div", "seg");
+  const toolBtns = {};
+  for (const [id, label] of [["paint", "Paint"], ["erase", "Erase"], ["move", "Move"]]) {
+    const b = mk("button", "", label);
+    b.dataset.tool = id;
+    toolBtns[id] = b;
+    seg.appendChild(b);
+  }
+  const sizeLabel = mk("label", "maskdlg-size");
+  const sizeText = mk("span", "", "");
+  const size = mk("input");
+  size.type = "range";
+  size.min = "1";
+  size.max = "30";
+  size.value = "6";
+  size.setAttribute("aria-label", "Brush size");
+  sizeLabel.append(sizeText, size);
+  const zoom = mk("select");
+  zoom.setAttribute("aria-label", "Zoom");
+  for (const z of [1, 2, 3, 4]) {
+    const o = mk("option", "", z + "×");
+    o.value = String(z);
+    zoom.appendChild(o);
+  }
+  const undo = mk("button", "secondary", "Undo");
+  const clear = mk("button", "secondary", "Clear");
+  const invert = mk("button", "secondary", "Invert");
+  tools.append(seg, sizeLabel, zoom, undo, clear, invert);
+  root.append(top, stage, tools);
+
+  const ops = [];
+  let tool = "paint";
+  let cur = null;
+  const vctx = view.getContext("2d");
+
+  const syncUi = () => {
+    for (const [id, b] of Object.entries(toolBtns)) b.setAttribute("aria-pressed", String(id === tool));
+    view.style.pointerEvents = tool === "move" ? "none" : "auto";
+    sizeText.textContent = `Brush ${size.value}%`;
+    undo.disabled = clear.disabled = !ops.length;
+    done.disabled = !ops.length;
+  };
+  const redraw = () => {
+    paintMaskOps(vctx, ops, VW, VH, false);
+    syncUi();
+  };
+  const layout = () => {
+    const z = Number(zoom.value) || 1;
+    const fit = Math.min((stage.clientWidth - 16) / nw, (stage.clientHeight - 16) / nh);
+    wrap.style.width = Math.max(40, Math.floor(nw * fit * z)) + "px";
+    wrap.style.height = Math.max(40, Math.floor(nh * fit * z)) + "px";
+  };
+
+  const at = (e) => {
+    const r = view.getBoundingClientRect();
+    return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+  };
+  view.addEventListener("pointerdown", (e) => {
+    if (tool === "move" || (e.pointerType === "mouse" && e.button !== 0)) return;
+    e.preventDefault();
+    view.setPointerCapture(e.pointerId);
+    cur = { erase: tool === "erase", size: Number(size.value) / 100, pts: [at(e)], pointer: e.pointerId };
+    ops.push(cur);
+    maskInk(vctx, cur, false);
+    maskStroke(vctx, cur, VW, VH, VL);
+    syncUi();
+  });
+  view.addEventListener("pointermove", (e) => {
+    if (!cur || e.pointerId !== cur.pointer) return;
+    const from = cur.pts.length;
+    for (const ev of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) cur.pts.push(at(ev));
+    if (cur.pts.length === from) cur.pts.push(at(e));
+    maskInk(vctx, cur, false);
+    maskStroke(vctx, cur, VW, VH, VL, from);
+  });
+  const lift = (e) => {
+    if (cur && e.pointerId === cur.pointer) cur = null;
+  };
+  view.addEventListener("pointerup", lift);
+  view.addEventListener("pointercancel", lift);
+
+  for (const [id, b] of Object.entries(toolBtns)) {
+    b.addEventListener("click", () => {
+      tool = id;
+      syncUi();
+    });
+  }
+  size.addEventListener("input", syncUi);
+  zoom.addEventListener("change", layout);
+  undo.addEventListener("click", () => {
+    ops.pop();
+    redraw();
+  });
+  clear.addEventListener("click", () => {
+    ops.length = 0;
+    redraw();
+  });
+  invert.addEventListener("click", () => {
+    ops.push({ invert: true });
+    redraw();
+  });
+
+  document.body.appendChild(root);
+  document.body.classList.add("mask-open");
+  layout();
+  redraw();
+  done.focus({ preventScroll: true });
+
+  return new Promise((resolve) => {
+    const close = (result) => {
+      window.removeEventListener("resize", layout);
+      document.removeEventListener("keydown", onKey);
+      root.remove();
+      document.body.classList.remove("mask-open");
+      URL.revokeObjectURL(url);
+      resolve(result);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") close(null);
+    };
+    window.addEventListener("resize", layout);
+    document.addEventListener("keydown", onKey);
+    cancel.addEventListener("click", () => close(null));
+    done.addEventListener("click", () => {
+      done.disabled = true;
+      maskCanvas(ops, nw, nh).toBlob((blob) => {
+        if (!blob) {
+          done.disabled = false;
+          title.textContent = "Could not make the mask: try again";
+          return;
+        }
+        close(new File([blob], "mask.png", { type: "image/png" }));
+      }, "image/png");
+    });
+  });
+}
+
 function imageControl(f) {
   const box = document.createElement("div");
   const maxItems = f.maxItems || 1;
-  const noun = fileNoun(f);
+  const noun = f.maskFor ? "mask" : fileNoun(f);
   const input = document.createElement("input");
   input.type = "file";
   input.accept = f.accept || "image/*";
@@ -1200,7 +1454,48 @@ function imageControl(f) {
   const status = document.createElement("span");
   status.className = "file-status";
 
+  // A mask field is painted on the picture named by `maskFor`; the button
+  // needs that picture, and a mask drawn on one picture means nothing on the
+  // next, so it goes when that picture does.
+  const draw = f.maskFor ? document.createElement("button") : null;
+  const maskSource = () => (uploads[f.maskFor] || []).find((u) => u.isImage && u.file);
+  if (draw) {
+    draw.type = "button";
+    draw.className = "file-pick";
+    draw.addEventListener("click", async () => {
+      const src = maskSource();
+      if (!src) return;
+      let made;
+      try {
+        made = await openMaskEditor(src.file);
+      } catch (e) {
+        setStatus(e.message, "err");
+        return;
+      }
+      if (!made) return;
+      for (const u of uploads[f.name]) releasePreview(u);
+      uploads[f.name].length = 0;
+      adoptFiles(f, [made], redraw, "Could not use that mask");
+      const placed = uploads[f.name][uploads[f.name].length - 1];
+      if (placed) placed.maskSource = src;
+      redraw();
+      // Masked edits only run in Quality; say so now rather than at Generate.
+      const mode = $("gen-form").querySelector('[data-field="mode"]');
+      if (mode && mode.value !== "quality" && Array.from(mode.options).some((o) => o.value === "quality")) {
+        mode.value = "quality";
+        mode.dispatchEvent(new Event("change", { bubbles: true }));
+        setStatus("Mask added. Recipe set to Quality: masked edits need it.", "ok");
+      }
+    });
+  }
+
   const updateLabel = () => {
+    if (draw) {
+      const have = (uploads[f.name] || []).length > 0;
+      draw.textContent = have ? "Redraw mask" : "Draw mask";
+      draw.disabled = !maskSource();
+      draw.title = draw.disabled ? "Choose the image to edit first" : "";
+    }
     const n = (uploads[f.name] || []).length;
     if (maxItems === 1) {
       pick.textContent = n ? `Replace ${noun}` : `Choose ${noun}`;
@@ -1252,7 +1547,18 @@ function imageControl(f) {
     scheduleSessionSave();
   };
 
-  fieldUI[f.name] = { redraw, box };
+  const sync = () => {
+    if (!draw) return;
+    const src = maskSource();
+    const stale = uploads[f.name].filter((u) => u.maskSource && u.maskSource !== src);
+    if (!stale.length) return updateLabel();
+    for (const u of stale) {
+      releasePreview(u);
+      uploads[f.name].splice(uploads[f.name].indexOf(u), 1);
+    }
+    redraw();
+  };
+  fieldUI[f.name] = { redraw, box, sync };
 
   input.addEventListener("change", async () => {
     const files = Array.from(input.files || []);
@@ -1308,6 +1614,7 @@ function imageControl(f) {
 
   const row = document.createElement("div");
   row.className = "file-row";
+  if (draw) row.appendChild(draw);
   row.appendChild(pick);
   row.appendChild(status);
   box.appendChild(input);
@@ -1614,6 +1921,7 @@ function refreshOptionState() {
   renderChatImages();
   updateChatNote();
   refreshReuseLabels();
+  for (const k of Object.keys(fieldUI)) if (fieldUI[k].sync) fieldUI[k].sync();
   for (const r of optionRows) {
     if (r.f.showWhen && !fieldVisible(r.f)) {
       r.row.classList.remove("changed");
