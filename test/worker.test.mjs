@@ -723,7 +723,10 @@ const DOCUMENTED_FILTERS = {
   "p-image-ideogram": ["enable_safety_filter", "enable_copyright_filter"],
   "wan-image-small": ["enable_copyright_filter"],
   "p-image-edit": ["disable_safety_checker", "enable_copyright_filter"],
+  "p-image-2": ["enable_safety_filter", "enable_copyright_filter"],
   "p-image-edit-lora": ["disable_safety_checker"],
+  // Not in the spec any more; the one name its live schema takes (2026-12-19).
+  "p-image-edit-text-aware": ["disable_safety_checker"],
   "p-image-try-on": [],
   "p-image-upscale": ["disable_safety_checker", "enable_copyright_filter"],
   "qwen-image-edit-plus": ["disable_safety_checker"],
@@ -907,4 +910,33 @@ test("the catalogue offers only values Pruna's schemas accept", async () => {
   }
   assert.equal(field("z-image-turbo-lora", "go_fast"), undefined, "refused as an unknown key");
   for (const id of ["flux-dev", "flux-dev-lora", "wan-image-small"]) assert.equal(field(id, "output_quality").min, 1, id);
+});
+
+// Every value p-image-2 offers was checked against the live schema on
+// 2026-12-19 (spec 0.6.0 and the model page agree).
+test("p-image-2 offers what its live schema takes, and sends its filter off though it defaults on", async () => {
+  const { MODELS } = await import("../src/models.js");
+  const m = MODELS.find((x) => x.id === "p-image-2");
+  assert.ok(m);
+  const f = (name) => m.fields.find((x) => x.name === name);
+  assert.deepEqual(m.fields.filter((x) => x.required).map((x) => x.name), ["prompt"], "images are optional: text-to-image");
+  assert.equal(f("images").maxItems, 10);
+  assert.deepEqual(f("mode").options.map((o) => o.value), ["quality", "speed", "cost", "max"]);
+  assert.deepEqual(f("megapixels").options.map((o) => o.value), [0.25, 0.5, 1, 2, 4, 8], "numbers: a string is refused");
+  assert.deepEqual(f("output_format").options.map((o) => o.value), ["jpg", "png", "webp", "svg"]);
+  assert.deepEqual(f("background").options.map((o) => o.value), ["auto", "transparent"]);
+  assert.deepEqual(f("precision").options.map((o) => o.value), ["balanced", "high"]);
+  assert.equal(f("aspect_ratio").options.at(-1).value, "custom");
+  for (const n of ["width", "height"]) {
+    assert.equal(f(n).min, 256, n);
+    assert.equal(f(n).max, 3584, n);
+    assert.deepEqual(f(n).showWhen, { field: "aspect_ratio", is: ["custom"] }, n);
+    assert.equal(f(n).apiDefault, null, `${n} has no Pruna default, so the shown one is sent`);
+  }
+  assert.equal(f("output_quality").min, 1);
+  assert.equal(f("creativity").max, 1);
+  assert.equal(f("enable_safety_filter").apiDefault, true);
+  assert.equal(f("enable_safety_filter").default, false);
+  assert.deepEqual(m.price.usd.quality, [0.005, 0.0065, 0.008, 0.014, 0.025, 0.035]);
+  assert.equal(m.price.maxPx.length, m.price.tiers.length - 1, "the top tier is unbounded");
 });

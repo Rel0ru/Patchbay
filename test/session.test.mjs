@@ -1330,8 +1330,8 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
   }
   check(`all ${ids.length} models render with sane undo state`, broken.length === 0, broken.join("; "));
   check(
-    "the promptless models are the seven expected",
-    promptless.join(",") === "p-image-rmbg,p-try-on-glasses,p-image-upscale,p-image-trainer,p-image-edit-trainer,p-video-upscale,p-video-2-pro-lipsync",
+    "the promptless models are the four expected",
+    promptless.join(",") === "p-image-rmbg,p-image-upscale,p-video-upscale,p-video-2-pro-lipsync",
     promptless.join(",")
   );
   await page.close();
@@ -1702,6 +1702,7 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
         other: t({ status: "failed", message: "Prediction failed", error: "CUDA out of memory", moderation: null, status_code: 500 }),
         validation: t({ message: "property input validation failed: additional properties forbidden, found zz_probe" }, 400),
         createBlock: t({ status: "failed", message: "Prediction failed", error: "Blocked.", moderation: { blocked: true, categories: ["violence"], can_disable: true, message: "Blocked by the safety filter (violence)." } }, 422),
+        withdrawn: t({ error: "Missing or unsupported model", message: "The 'Model' header is required and must be one of the supported models.", supported_models: ["p-image"] }, 400),
       };
     },
     { copyrightBlock, moderationDown }
@@ -1717,6 +1718,7 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
   check("any other failure reads as before", texts.other.text.includes("CUDA out of memory") && !texts.other.text.startsWith("Blocked") && !texts.other.retry, j("other"));
   check("a validation refusal reads exactly as before", texts.validation.text === "property input validation failed: additional properties forbidden, found zz_probe", j("validation"));
   check("a block refused at create, with no status_code, is still read as a block", texts.createBlock.text.startsWith("Blocked by Pruna's content moderation (violence)."), j("createBlock"));
+  check("a model Pruna has withdrawn says so, not that a header is missing", texts.withdrawn.text.startsWith("Pruna no longer serves this model") && !texts.withdrawn.text.includes("header") && !texts.withdrawn.retry, j("withdrawn"));
 
   // Played back through the status check: a block ends the run, unsent again.
   const jobCount = async () => (await (await page.request.get(BASE + "__jobs")).json()).jobCount;
@@ -2695,6 +2697,26 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
   check("Turbo off is still sent where the provider would default it on", sent.input && sent.input.turbo === false, JSON.stringify(sent.input));
   check("and the filter off with it", sent.input && sent.input.disable_safety_checker === true, JSON.stringify(sent.input));
 
+  // Text-aware's rate is the model's own call, reported as metadata.has_text in
+  // the finished status (Pruna's reply shape, seen live 2026-12-19).
+  const routedRun = async (hasText) => {
+    const out = "https://files.pruna.ai/stub/out.png";
+    const body = { status: "succeeded", metadata: { has_text: hasText, execution_time: { total_execution_time: 3.6 } }, generation_url: out };
+    await page.request.get(BASE + "__statusbody?b=" + encodeURIComponent(JSON.stringify(body)));
+    // Cleared first: the last run's "Done in" would otherwise satisfy the wait.
+    await page.evaluate(() => setStatus("", "hide"));
+    await page.locator("#generate-btn").click();
+    await page.waitForFunction(() => /Done in \d+s/.test(document.querySelector("#status").textContent));
+    await page.request.get(BASE + "__statusbody");
+    return page.locator("#status").textContent();
+  };
+  const withText = await routedRun(true);
+  check("a text-aware run that found text is priced at the text rate", withText.includes("Est. $0.03 (it found text in the image)"), withText);
+  const noText = await routedRun(false);
+  check("and one that found none at the plain rate", noText.includes("Est. $0.01 (it found no text in the image)"), noText);
+  const unpriced = await page.evaluate(() => [estimateCost(currentModel, {}, 1), estimateCost(currentModel, {}, 1, { seed: 1 })]);
+  check("with no estimate before the run reports its finding", unpriced[0] === null && unpriced[1] === null, JSON.stringify(unpriced));
+
   await page.selectOption("#model-select", "p-image-edit");
   await page.waitForTimeout(200);
   check("aspect ratio reads Match input", (await page.locator('[data-field="aspect_ratio"] option:checked').textContent()) === "Match input");
@@ -3258,6 +3280,115 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
   check("Ideogram prices the medium 2K it shows and sends", near(ideogram.shown, 0.02), String(ideogram.shown));
   check("and a value left out at Pruna's default, high at 1K", near(ideogram.omitted, 0.015), String(ideogram.omitted));
   check("and very high thinking", near(ideogram.veryHigh, 0.066), String(ideogram.veryHigh));
+
+  // p-image-2: what goes out untouched, Custom size, and the price by mode and
+  // the size returned (model page, read 2026-12-19).
+  await page.selectOption("#model-select", "p-image-2");
+  await page.waitForTimeout(200);
+  await page.fill(promptSel, "a lighthouse");
+  const pi2Sent = await page.evaluate(() => buildInput().input);
+  check(
+    "p-image-2 sends only the prompt and its two filters off until something is changed",
+    JSON.stringify(pi2Sent) === JSON.stringify({ prompt: "a lighthouse", enable_safety_filter: false, enable_copyright_filter: false }),
+    JSON.stringify(pi2Sent)
+  );
+  const sizeRowHidden = () => page.locator('#gen-form [data-field="width"]').evaluate((el) => Boolean(el.closest("[hidden]")));
+  check("width and height stay hidden until Custom size", await sizeRowHidden());
+  await page.selectOption('#gen-form [data-field="aspect_ratio"]', "custom");
+  await page.waitForTimeout(100);
+  const custom = await page.evaluate(() => buildInput().input);
+  check("Custom size shows them", !(await sizeRowHidden()));
+  check("and sends the size shown, which Pruna has no default for", custom.aspect_ratio === "custom" && custom.width === 1024 && custom.height === 1024, JSON.stringify(custom));
+  const pi2 = await page.evaluate(() => {
+    const c = (input, pixels) => {
+      uploads.images = pixels ? [{ url: "https://api.pruna.ai/v1/files/i", pixels }] : [];
+      return estimateCost(currentModel, input, 1);
+    };
+    const img = ["https://api.pruna.ai/v1/files/i"];
+    return {
+      defaults: c({}),
+      cheapest: c({ mode: "cost", megapixels: 0.25 }),
+      smallEdit: c({ images: img, megapixels: 0.25 }),
+      maxTop: c({ mode: "max", megapixels: 8 }),
+      precise: c({ images: img, precision: "high" }, 1024 * 768),
+      preciseBig: c({ images: img, mask_image: "https://api.pruna.ai/v1/files/m", mode: "speed" }, 12e6),
+      preciseUnread: c({ images: img, precision: "high" }, null),
+      preciseClear: c({ images: img, precision: "high", background: "transparent", megapixels: 2 }, 12e6),
+      custom512: c({ aspect_ratio: "custom", width: 512, height: 512 }),
+      customHuge: c({ aspect_ratio: "custom", width: 3584, height: 3584 }),
+      style: c({ style_image: "https://api.pruna.ai/v1/files/s", megapixels: 4 }),
+      svg: c({ output_format: "svg", megapixels: 4, mode: "speed" }),
+      blurb: priceBlurb(currentModel),
+    };
+  });
+  check("p-image-2 at its defaults is $0.008", near(pi2.defaults, 0.008), String(pi2.defaults));
+  check("cost mode at 0.25 MP is $0.001", near(pi2.cheapest, 0.001), String(pi2.cheapest));
+  check("an edit bills at least the 1 MP price", near(pi2.smallEdit, 0.008), String(pi2.smallEdit));
+  check("max at 8 MP is $0.07", near(pi2.maxTop, 0.07), String(pi2.maxTop));
+  check("a precise edit bills the input's own size", near(pi2.precise, 0.008), String(pi2.precise));
+  check("a masked edit of a 12 MP photo returns about 4.2 MP and bills 4 MP at the quality rate", near(pi2.preciseBig, 0.025), String(pi2.preciseBig));
+  check("with no estimate while the input's size is unread", pi2.preciseUnread === null, String(pi2.preciseUnread));
+  check("a transparent precise edit runs as a standard one, billed by the size asked", near(pi2.preciseClear, 0.014), String(pi2.preciseClear));
+  check("a custom 512x512 is the 0.25 MP tier", near(pi2.custom512, 0.005), String(pi2.custom512));
+  check("a custom size past 4 MP is scaled down to the 4 MP tier", near(pi2.customHuge, 0.025), String(pi2.customHuge));
+  check("style transfer returns about 1 MP whatever size is asked", near(pi2.style, 0.008), String(pi2.style));
+  check("an SVG bills 1 MP at most", near(pi2.svg, 0.006), String(pi2.svg));
+  check("the price line gives the range and the default", pi2.blurb.includes("$0.001–$0.07") && pi2.blurb.includes("$0.008 at the defaults"), pi2.blurb);
+
+  // Combinations Pruna refused live on 2026-12-19, about 2 s into the run: the
+  // app stops them before sending, and lets through the ones that ran.
+  const rules = await page.evaluate(() => {
+    const img = "https://api.pruna.ai/v1/files/i";
+    const r = (input) => requestConflict(currentModel, { prompt: "x", ...input });
+    return {
+      svgMax: r({ output_format: "svg", mode: "max" }),
+      svg4: r({ output_format: "svg", megapixels: 4 }),
+      svg1: r({ output_format: "svg", megapixels: 1 }),
+      svgCustomBig: r({ output_format: "svg", aspect_ratio: "custom", width: 1056, height: 1056 }),
+      svgCustomOk: r({ output_format: "svg", aspect_ratio: "custom", width: 1024, height: 1024 }),
+      clearMax: r({ background: "transparent", mode: "max" }),
+      clear8: r({ background: "transparent", megapixels: 8 }),
+      clear4: r({ background: "transparent", megapixels: 4 }),
+      maskTwo: r({ images: [img, img], mask_image: img }),
+      preciseCost: r({ images: [img], precision: "high", mode: "cost" }),
+      preciseOk: r({ images: [img], precision: "high" }),
+      preciseClear: r({ images: [img, img], precision: "high", mode: "cost", background: "transparent" }),
+      styleMax: r({ style_image: img, mode: "max" }),
+      styleEditCost: r({ style_image: img, images: [img], mode: "cost" }),
+      styleEditQuality: r({ style_image: img, images: [img] }),
+      styleAloneCost: r({ style_image: img, mode: "cost" }),
+      defaults: r({}),
+      otherModel: requestConflict(MODELS.find((m) => m.id === "p-image-edit"), { output_format: "svg", mode: "max" }),
+    };
+  });
+  const refused = ["svgMax", "svg4", "svgCustomBig", "clearMax", "clear8", "maskTwo", "preciseCost", "styleMax", "styleEditCost"];
+  const allowed = ["svg1", "svgCustomOk", "clear4", "preciseOk", "preciseClear", "styleEditQuality", "styleAloneCost", "defaults", "otherModel"];
+  check("each combination Pruna refused is stopped before sending", refused.every((k) => typeof rules[k] === "string" && rules[k]), JSON.stringify(rules));
+  check("and each that ran is let through", allowed.every((k) => rules[k] === null), JSON.stringify(rules));
+  check("saying what to change", rules.preciseCost.includes("Quality") && rules.maskTwo.includes("exactly one image"), JSON.stringify(rules));
+
+  const genCount = async () => (await (await page.request.get(BASE + "__jobs")).json()).jobCount;
+  const before = await genCount();
+  await page.selectOption('#gen-form [data-field="aspect_ratio"]', "match_input_image");
+  await page.selectOption('#gen-form [data-field="mode"]', "max");
+  await page.selectOption('#gen-form [data-field="output_format"]', "svg");
+  await page.evaluate(() => setStatus("", "hide"));
+  await page.locator("#generate-btn").click();
+  await page.waitForSelector("#status.err");
+  const stopped = await page.locator("#status").textContent();
+  check("Generate with one shows why, in the status line", stopped.includes("SVG output does not work with the Max recipe"), stopped);
+  check("and sends nothing", (await genCount()) === before, String(before));
+  await page.selectOption('#gen-form [data-field="mode"]', "quality");
+  await page.selectOption('#gen-form [data-field="output_format"]', "jpg");
+
+  const tidy = await page.evaluate(() =>
+    failureText({ status: "failed", message: "Prediction failed", error: "Prediction failed: Async prediction failed: ValueError: background=transparent is not supported with megapixels=8.", moderation: null, status_code: 400 }, 200)
+  );
+  check(
+    "a run refused on its inputs gives the reason without Pruna's wrapper",
+    tidy.text === "Pruna refused the input. Pruna said: background=transparent is not supported with megapixels=8.",
+    JSON.stringify(tidy)
+  );
 
   await page.close();
   await context.close();

@@ -77,12 +77,15 @@ const SEED = {
 // three names, plus `enable_copyright_filter` on some; every one is sent off
 // on every request, whatever Pruna's default (alwaysSend). The filter is never
 // shown. Which name a model takes is the one its spec 0.6.0 entry and model
-// page document (read 2026-12-08). The live API also accepts names a model
-// does not document — disable_safety_checker and enable_copyright_filter pass
-// validation on every model — so passing validation only proves a name is not
-// refused, not that it does anything, and the documented one is what is sent.
-// Some categories (CSAM, non-consensual intimate imagery) are always enforced
-// and no setting lifts them.
+// page document (read 2026-12-08). On 2026-12-08 the live API also accepted
+// names a model does not document; by 2026-12-19 it refused them on every
+// model checked ("additional properties forbidden"), with two exceptions —
+// wan-image-small and p-image-rmbg accept an undocumented
+// enable_safety_filter, whose default is unknown, so it is not sent. A name
+// passing validation still only proves it is not refused, not that it does
+// anything; the documented one is what is sent. Some categories (CSAM,
+// non-consensual intimate imagery) are always enforced and no setting lifts
+// them.
 //
 // The older models' switch disables the checker, so true is "filter off".
 // `apiDefault` records Pruna's own default: false on most, true on the
@@ -93,7 +96,7 @@ function moderationFilter(name = "disable_safety_checker", apiDefault = false) {
 
 // The newer models name the switch the other way round: `enable_safety_filter`,
 // true meaning the filter runs. Same intent — off — so false is sent. Pruna
-// defaults it off everywhere but p-video-2-pro-replace.
+// defaults it off everywhere but p-video-2-pro-replace and p-image-2.
 function safetyFilterOff(apiDefault = false) {
   return { name: "enable_safety_filter", label: "Content moderation filter", type: "bool", default: false, apiDefault, hidden: true, alwaysSend: true };
 }
@@ -411,22 +414,14 @@ export const MODELS = [
       SEED,
     ],
   },
-  {
-    id: "z-image-turbo-small",
-    label: "Z-Image Turbo (Small)",
-    group: "Image generation",
-    kind: "image",
-    // Try-Sync doesn't return quickly for this model — confirmed live, it hangs
-    // to a 60s gateway 504 instead of falling back to a pollable id. Force the
-    // async path so the UI polls /api/status like the other slow models do.
-    forceAsync: true,
-    blurb: "Smaller/cheaper Z-Image Turbo variant. Prompt only — no size or step controls.",
-    fields: [
-      { name: "prompt", label: "Prompt", type: "textarea", required: true },
-      { name: "go_fast", label: "Turbo", type: "bool", default: false, hidden: true },
-      SEED,
-    ],
-  },
+  // Withdrawn by Pruna: on 2026-12-19 every request to z-image-turbo-small,
+  // p-try-on-glasses, p-video-infiniteworlds, p-image-trainer and
+  // p-image-edit-trainer, valid or not, was refused before validation with
+  //   400 {"error":"Missing or unsupported model","message":"The 'Model' header
+  //        is required and must be one of the supported models."}
+  // and none of them is in spec 0.6.0 or on docs.api.pruna.ai any more. Same
+  // rule as p-image-pro below: a model that cannot run is not listed. The
+  // commit that removed them has each entry and price to restore if one returns.
   {
     id: "p-image",
     label: "P-Image",
@@ -465,7 +460,7 @@ export const MODELS = [
     label: "P-Image-LoRA",
     group: "Image generation",
     kind: "image",
-    blurb: "P-Image with a custom LoRA (must be trained via p-image-trainer).",
+    blurb: "P-Image with a custom LoRA (must be trained for p-image).",
     fields: [
       { name: "prompt", label: "Prompt", type: "textarea", required: true },
       {
@@ -473,7 +468,7 @@ export const MODELS = [
         label: "LoRA weights (HuggingFace file URL)",
         type: "text",
         required: true,
-        help: 'huggingface.co/<owner>/<model>/<file>.safetensors — must be trained with p-image-trainer. Include the exact filename (usually "weights.safetensors"); Pruna\'s default filename guess often 404s otherwise. Presets below include their trigger word — add it to your prompt.',
+        help: 'huggingface.co/<owner>/<model>/<file>.safetensors — must be trained for p-image. Include the exact filename (usually "weights.safetensors"); Pruna\'s default filename guess often 404s otherwise. Presets below include their trigger word — add it to your prompt.',
         presets: [
           {
             label: "Photorealism",
@@ -653,12 +648,130 @@ export const MODELS = [
       COPYRIGHT_FILTER_OFF,
     ],
   },
+  // Spec 0.6.0 and its model page, read 2026-12-19; every field, bound and enum
+  // value below also checked against the live schema that day.
+  {
+    id: "p-image-2",
+    label: "P-Image-2",
+    group: "Image editing",
+    kind: "image",
+    blurb:
+      "Pruna's newest: edit or combine up to 10 images, or make one from the prompt alone. " +
+      "Precise and masked edits, a style reference, transparent and SVG output.",
+    fields: [
+      {
+        name: "images",
+        label: "Image(s) to edit",
+        type: "image",
+        maxItems: 10,
+        asArray: true,
+        help: "Leave empty to make an image from the prompt alone. Main image first; refer to them as image 1, image 2 … in the prompt.",
+      },
+      { name: "prompt", label: "Prompt", type: "textarea", required: true },
+      {
+        name: "mode",
+        label: "Generation recipe",
+        type: "enum",
+        default: "quality",
+        options: [
+          { value: "quality", label: "Quality" },
+          { value: "speed", label: "Speed" },
+          { value: "cost", label: "Cost (cheapest)" },
+          { value: "max", label: "Max (best, slower)" },
+        ],
+        help: "Cost uses the prompt exactly as written. Max takes about 20–40 s longer. Precise and masked edits need Quality.",
+      },
+      {
+        name: "aspect_ratio",
+        label: "Aspect ratio",
+        type: "enum",
+        default: "match_input_image",
+        options: [{ value: "match_input_image", label: "Match input" }, ...AR_COMMON, { value: "custom", label: "Custom size" }],
+      },
+      // Pruna gives these no default, so `apiDefault: null` makes the 1024 shown
+      // the value sent whenever Custom size is picked.
+      { name: "width", label: "Width", type: "int", default: 1024, apiDefault: null, min: 256, max: 3584, step: 32, showWhen: { field: "aspect_ratio", is: ["custom"] } },
+      { name: "height", label: "Height", type: "int", default: 1024, apiDefault: null, min: 256, max: 3584, step: 32, showWhen: { field: "aspect_ratio", is: ["custom"] } },
+      {
+        // Numbers, not strings: the comparison that decides what is sent is
+        // type-strict, and the schema's enum is numeric.
+        name: "megapixels",
+        label: "Output size",
+        type: "enum",
+        default: 1,
+        options: [
+          { value: 0.25, label: "0.25 MP" },
+          { value: 0.5, label: "0.5 MP" },
+          { value: 1, label: "1 MP" },
+          { value: 2, label: "2 MP" },
+          { value: 4, label: "4 MP" },
+          { value: 8, label: "8 MP (4 MP upscaled)" },
+        ],
+        help: "Not used with Custom size, a style reference or a precise edit.",
+      },
+      {
+        name: "precision",
+        label: "Edit precision",
+        type: "enum",
+        default: "balanced",
+        options: [
+          { value: "balanced", label: "Balanced" },
+          { value: "high", label: "High (exact)" },
+        ],
+        help: "High changes only what you ask and keeps every other pixel. One image, Quality recipe.",
+      },
+      {
+        name: "mask_image",
+        label: "Edit mask",
+        type: "image",
+        help: "White marks the area to edit. Needs exactly one image above, and makes the edit precise.",
+      },
+      {
+        name: "style_image",
+        label: "Style reference",
+        type: "image",
+        // The model page says it cannot be combined with images; live on
+        // 2026-12-19 the two together ran in Quality and were refused in Cost
+        // ("style_image with a source image requires mode=quality").
+        help: "Takes this picture's style, not its content. With images to edit as well, it needs the Quality recipe.",
+      },
+      {
+        name: "background",
+        label: "Background",
+        type: "enum",
+        default: "auto",
+        options: [
+          { value: "auto", label: "Auto" },
+          { value: "transparent", label: "Transparent" },
+        ],
+        help: "Transparent returns a PNG cut-out (or SVG). Not with Max or 8 MP.",
+      },
+      { name: "prompt_upsampling", label: "Auto-improve prompt", type: "bool", default: true },
+      {
+        name: "creativity",
+        label: "Variation between seeds",
+        type: "number",
+        default: 1,
+        min: 0,
+        max: 1,
+        step: 0.05,
+        help: "1: every seed a different image. About 0.3–0.5 keeps the characters and composition.",
+      },
+      { ...OUTPUT_FORMAT, options: [...OUTPUT_FORMAT.options, { value: "svg", label: "SVG (vector, up to 1 MP)" }] },
+      { ...OUTPUT_QUALITY, min: 1, default: 95 },
+      SEED,
+      // The one model whose enable_safety_filter defaults on besides
+      // p-video-2-pro-replace, so off has to be sent.
+      safetyFilterOff(true),
+      COPYRIGHT_FILTER_OFF,
+    ],
+  },
   {
     id: "p-image-edit-lora",
     label: "P-Image-Edit-LoRA",
     group: "Image editing",
     kind: "image",
-    blurb: "P-Image-Edit with a custom LoRA (must be trained via p-image-edit-trainer).",
+    blurb: "P-Image-Edit with a custom LoRA (must be trained for p-image-edit).",
     fields: [
       { name: "images", label: "Image(s) to edit", type: "image", required: true, maxItems: 5, asArray: true },
       { name: "prompt", label: "Prompt", type: "textarea", required: true },
@@ -668,8 +781,9 @@ export const MODELS = [
         type: "text",
         required: true,
         // Pruna's API guesses `pytorch_lora_weights.safetensors` when no filename is
-        // given, but p-image-edit-trainer (and these official presets) output
-        // `weights.safetensors` — always spell out the filename or it 404s.
+        // given, but p-image-edit-trainer (withdrawn by Pruna in 2026-12) and these
+        // official presets output `weights.safetensors` — always spell out the
+        // filename or it 404s.
         presets: [
           {
             label: "Photo → anime",
@@ -725,6 +839,11 @@ export const MODELS = [
     kind: "image",
     blurb: "Edit that picks the best model for the input; costs more when the image contains text.",
     fields: [
+      // Not in spec 0.6.0 or on docs.api.pruna.ai since at least 2026-12-19, but
+      // it still runs: two live runs that day succeeded, and its schema, probed
+      // field by field, is exactly these fields. It refuses
+      // enable_copyright_filter. The finished status reports metadata.has_text,
+      // which decides the rate (see estimateCost in public/app.js).
       {
         name: "images",
         label: "Image(s) to edit",
@@ -778,27 +897,6 @@ export const MODELS = [
     ],
   },
   {
-    id: "p-try-on-glasses",
-    label: "P-Try-On-Glasses",
-    group: "Image editing",
-    kind: "image",
-    // Confirmed live: a real run took ~238s, and Try-Sync hangs to a 60s
-    // gateway 504 rather than returning a pollable id quickly. Force async so
-    // the UI polls /api/status instead of eating a guaranteed timeout.
-    forceAsync: true,
-    // Measured, not estimated: a real run took ~238s. Surfaced in the status
-    // line while the job is in flight, because a four-minute wait with no stated
-    // expectation reads as a hang and gets abandoned — which wastes the run,
-    // since the job keeps going and billing on Pruna after the tab closes.
-    typicalSeconds: 238,
-    blurb: "Put a pair of glasses from a reference photo onto a person. Slow — usually about 4 minutes.",
-    fields: [
-      { name: "person", label: "Person photo", type: "image", required: true },
-      { name: "glass", label: "Glasses photo", type: "image", required: true },
-      moderationFilter(),
-    ],
-  },
-  {
     id: "p-image-upscale",
     label: "P-Image-Upscale",
     group: "Image editing",
@@ -818,13 +916,6 @@ export const MODELS = [
     ],
   },
 
-  // ───────────────────────── LoRA training ─────────────────────────
-  // Produces trained LoRA weights (a .zip of .safetensors), not an image or
-  // video, so it uses kind: "file" — the UI shows a plain download instead of
-  // an <img>/<video> preview. Output link expires ~30 min after training
-  // finishes, and a run can take minutes to hours: pass the resulting
-  // lora_weights URL into P-Image-Edit-LoRA above to use it, and consider
-  // uploading the .safetensors to your own Hugging Face repo before it expires.
   {
     id: "qwen-image-edit-plus",
     label: "Qwen-Image-Edit Plus",
@@ -856,62 +947,6 @@ export const MODELS = [
       { ...OUTPUT_QUALITY, default: 100, apiDefault: 95 },
       SEED,
       moderationFilter(),
-    ],
-  },
-  {
-    id: "p-image-trainer",
-    label: "P-Image-Trainer",
-    group: "LoRA training",
-    kind: "file",
-    blurb: "Train a LoRA for P-Image-LoRA from a folder of images. Async only; output expires ~30 min after it finishes.",
-    fields: [
-      {
-        name: "image_data",
-        label: "Training images (.zip)",
-        type: "image",
-        required: true,
-        accept: ".zip,application/zip",
-        help: "ZIP of at least 10 images. Add a matching .txt beside any image to caption it (photo.jpg + photo.txt).",
-      },
-      {
-        name: "training_type",
-        label: "What to learn",
-        type: "enum",
-        default: "balanced",
-        options: [
-          { value: "balanced", label: "Balanced — mixed content and style" },
-          { value: "content", label: "Content — subjects, characters, objects" },
-          { value: "style", label: "Style — palettes and aesthetic treatments" },
-        ],
-      },
-      { name: "steps", label: "Training steps", type: "int", default: 1000, min: 100, max: 5000, step: 100 },
-      {
-        name: "default_caption",
-        label: "Default caption (images without a .txt)",
-        type: "text",
-        default: "",
-        help: "Required if any image lacks a caption file — training fails without one.",
-      },
-    ],
-  },
-  {
-    id: "p-image-edit-trainer",
-    label: "P-Image-Edit-Trainer",
-    group: "LoRA training",
-    kind: "file",
-    blurb: "Train a custom LoRA from before/after image pairs. Slow — minutes to hours.",
-    fields: [
-      {
-        name: "image_data",
-        label: "Training pairs (.zip)",
-        type: "image",
-        required: true,
-        accept: ".zip,application/zip",
-        help: 'ZIP of ROOT_start.EXT / ROOT_end.EXT image pairs (e.g. "cat_start.jpg" + "cat_end.jpg").',
-      },
-      { name: "steps", label: "Training steps", type: "int", default: 1000, min: 100, max: 5000, step: 100 },
-      { name: "learning_rate", label: "Learning rate", type: "number", default: 0.0001, min: 0.00001, max: 0.01, step: 0.00001 },
-      { name: "default_caption", label: "Default caption (pairs without a .txt)", type: "text", default: "" },
     ],
   },
 
@@ -1235,29 +1270,6 @@ export const MODELS = [
       SEED,
       safetyFilterOff(),
       COPYRIGHT_FILTER_OFF,
-    ],
-  },
-  {
-    id: "p-video-infiniteworlds",
-    label: "P-Video-InfiniteWorlds",
-    group: "Video",
-    kind: "video",
-    blurb: "World-exploration video from a prompt, optionally seeded with a starting image. One flat per-second rate.",
-    fields: [
-      { name: "prompt", label: "Prompt", type: "textarea", required: true },
-      { name: "image", label: "Starting image (optional)", type: "image" },
-      { name: "last_frame_image", label: "Ending image (optional)", type: "image" },
-      { name: "audio", label: "Audio track (optional, sets length)", type: "image", accept: "audio/*" },
-      { name: "duration", label: "Length (seconds)", type: "int", default: 5, min: 1, max: 20 },
-      {
-        name: "fps",
-        label: "Frames per second",
-        type: "enum",
-        default: 24,
-        options: [{ value: 24, label: "24" }, { value: 48, label: "48" }],
-      },
-      { name: "save_audio", label: "Save With Audio", type: "bool", default: true },
-      SEED,
     ],
   },
   {
@@ -1841,6 +1853,23 @@ const PRICING = {
   "p-image": { type: "flat", usd: 0.005 },
   "p-image-rmbg": { type: "flat", usd: 0.005 },
   "p-image-edit": { type: "flat", usd: 0.01 },
+  // Per image, by mode x the size of the image returned (model page, read
+  // 2026-12-19). `maxPx` is each tier's upper bound in pixels: 1.2 times the
+  // size up to 2 MP, 6,000,000 for 4 MP; anything larger is 8 MP, which has
+  // no bound (Infinity would reach the browser as null). An image in
+  // the request bills at least the 1 MP price; the count of images does not
+  // matter. Precise edits return the input's own size and bill that tier.
+  "p-image-2": {
+    type: "mp_mode",
+    tiers: [0.25, 0.5, 1, 2, 4, 8],
+    maxPx: [314572, 629145, 1258291, 2516582, 6000000],
+    usd: {
+      quality: [0.005, 0.0065, 0.008, 0.014, 0.025, 0.035],
+      speed: [0.003, 0.0045, 0.006, 0.009, 0.015, 0.025],
+      cost: [0.001, 0.0015, 0.003, 0.006, 0.012, 0.022],
+      max: [0.03, 0.03, 0.03, 0.045, 0.06, 0.07],
+    },
+  },
   "p-image-edit-lora": { type: "flat", usd: 0.01 },
   // Routed by what the model finds in the image, so the rate is only known
   // after the run. Both ends are published, so the range can at least be shown.
@@ -1851,7 +1880,6 @@ const PRICING = {
   "qwen-image": { type: "flat", usd: 0.025 },
   "qwen-image-fast": { type: "flat", usd: 0.005 },
   "z-image-turbo": { type: "flat", usd: 0.005 },
-  "z-image-turbo-small": { type: "flat", usd: 0.0025 },
   "qwen-image-edit-plus": { type: "flat", usd: 0.03 },
   "p-video-animate": { type: "per_second", usd: { "720p": 0.03, "1080p": 0.06 } },
   "p-video-replace": { type: "per_second", usd: { "720p": 0.03, "1080p": 0.06 } },
@@ -1945,8 +1973,6 @@ const PRICING = {
   // video and the speech, up to 60 s; part seconds round up, minimum 1 s
   // (model page, read 2026-12-08). Both clips' probed lengths are needed.
   "p-video-2-pro-lipsync": { type: "per_second_shorter", usd: 0.025, maxSeconds: 60 },
-  // One rate at every resolution — the model exposes no resolution setting.
-  "p-video-infiniteworlds": { type: "per_second_flat", usd: 0.01 },
   // Per second of *output* video, with a single draft discount and no
   // resolution tiers — unlike p-video above. There is no duration field
   // either: the output is as long as the source, so the estimate comes from
@@ -1976,17 +2002,11 @@ const PRICING = {
     },
   },
   "p-image-try-on": { type: "variable" },
-  "p-try-on-glasses": { type: "flat", usd: 0.02 },
   "p-video-avatar": { type: "variable" },
   "vace": { type: "variable" },
   "wan-t2v": { type: "variable" },
   // Flat per video, not per second: $0.05 at 480p, $0.11 at 720p.
   "wan-i2v": { type: "flat_by_resolution", usd: { "480p": 0.05, "720p": 0.11 } },
-  // Trainers are billed by training step, not per output. Rates from Pruna's
-  // models page; both are async-only and their output expires ~30 min after
-  // the job finishes.
-  "p-image-trainer": { type: "per_1k_steps", usd: 1.8 },
-  "p-image-edit-trainer": { type: "per_1k_steps", usd: 4.0 },
 };
 
 // Workers AI is billed in "neurons" against a 10,000/day free allowance, with

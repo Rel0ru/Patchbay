@@ -448,7 +448,7 @@ const SECTION_ORDER = [
   ["Image generation", "xai"],
   ["Video", "xai"],
 ];
-const GROUP_ORDER = ["Image editing", "Image generation", "Video", "Audio", "LoRA training"];
+const GROUP_ORDER = ["Image editing", "Image generation", "Video", "Audio"];
 const PROVIDER_ORDER = ["pruna", "xai", "workers-ai"];
 const PROVIDER_LABEL = { pruna: "Pruna", xai: "xAI", "workers-ai": "Workers AI" };
 
@@ -571,12 +571,28 @@ function fileToBase64(file) {
 // metadata-only (huge files, unsupported codecs, etc.) rather than guessing.
 //
 // Audio counts too, because several models take an audio track that overrides
-// the duration setting and therefore decides the bill: p-video, p-video-2 and
-// p-video-infiniteworlds all document audio as setting the length.
+// the duration setting and therefore decides the bill: p-video and p-video-2
+// both document audio as setting the length.
 function probeMediaMeta(file) {
   return new Promise((resolve) => {
     const isVideo = file.type.startsWith("video/");
     const isAudio = file.type.startsWith("audio/");
+    // A picture's pixel area: a p-image-2 precise edit returns the input's own
+    // size and bills by it. Read only for a model priced that way, so picking
+    // a large photo elsewhere loads nothing extra.
+    const sizePriced = currentModel && currentModel.price && currentModel.price.type === "mp_mode";
+    if (file.type.startsWith("image/") && sizePriced) {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      const end = (result) => {
+        URL.revokeObjectURL(url);
+        resolve(result);
+      };
+      img.onload = () => end(img.naturalWidth * img.naturalHeight ? { pixels: img.naturalWidth * img.naturalHeight } : null);
+      img.onerror = () => end(null);
+      img.src = url;
+      return;
+    }
     if (!isVideo && !isAudio) return resolve(null);
     const url = URL.createObjectURL(file);
     // Two literal tag names rather than one computed one. Behaviour is
@@ -744,7 +760,14 @@ function priceBlurb(model) {
   if (p.type === "routed_text") {
     return (
       `List price: ${fmtUsd(p.usd.noText)} per output, or ${fmtUsd(p.usd.text)} when the model ` +
-      `detects text in the image — which is decided during the run, so the rate is not known up front.`
+      `detects text in the image — which is decided during the run, so the rate is shown once it finishes.`
+    );
+  }
+  if (p.type === "mp_mode") {
+    const all = Object.values(p.usd).flat();
+    return (
+      `List price: ${fmtUsd(Math.min(...all))}–${fmtUsd(Math.max(...all))} per image by mode and output size, ` +
+      `${fmtUsd(p.usd.quality[p.tiers.indexOf(1)])} at the defaults. An edit bills at least the 1 MP price.`
     );
   }
   if (p.type === "flat_by_resolution") {
@@ -1722,8 +1745,8 @@ function buildInput() {
 // normal while the job is in flight — the blurb was read once before pressing
 // Generate and is no help four minutes in.
 //
-// The catalogue carries `typicalSeconds` on one model out of forty-eight, which
-// left the hint inert for every other slow one. Rather than guess the rest, the
+// The catalogue carried `typicalSeconds` on one model (p-try-on-glasses, since
+// withdrawn by Pruna), which left the hint inert for every other slow one. Rather than guess the rest, the
 // app measures: every run it watches start to finish is timed, and the median
 // of the last few is a better number than a hand-set one anyway — it is this
 // account, this device and this connection. The two read differently on
@@ -1797,6 +1820,11 @@ $("gen-form").addEventListener("submit", (e) => {
     setStatus("Please fill required field(s): " + missing.join(", "), "err");
     return;
   }
+  const conflict = requestConflict(currentModel, input);
+  if (conflict) {
+    setStatus(conflict, "err");
+    return;
+  }
   // Taken now rather than when the result lands: the point is the settings that
   // produced this run, and Improve or a model switch could move them meanwhile.
   const promptEl = primaryPromptEl();
@@ -1826,6 +1854,56 @@ $("gen-form").addEventListener("submit", (e) => {
     }
   );
 });
+
+// Settings a model's schema accepts one by one but refuses together. Pruna only
+// finds these once the run starts, about 2 s in, as a failed prediction with
+// status_code 400, so they are caught here before anything is sent. Each rule
+// is one Pruna refused live on 2026-12-19; its own words are in the comment.
+const REQUEST_RULES = {
+  "p-image-2": (model, input) => {
+    const val = (name) => input[name] ?? (model.fields.find((f) => f.name === name) || {}).default;
+    const mode = val("mode");
+    const transparent = val("background") === "transparent";
+    const custom = val("aspect_ratio") === "custom";
+    const images = Array.isArray(input.images) ? input.images.length : 0;
+    // A transparent background turns a precise edit into a standard one.
+    const precise = (val("precision") === "high" || Boolean(input.mask_image)) && !transparent;
+    if (val("output_format") === "svg") {
+      // "output_format=svg is not supported with mode=max."
+      if (mode === "max") return "SVG output does not work with the Max recipe.";
+      // "… with megapixels=4 (1 MP at most)." / "… with width x height above
+      // 1 MP (1101004 pixels)."
+      if (custom && Number(val("width")) * Number(val("height")) > 1101004) {
+        return "SVG output is 1 MP at most: keep width × height at or under 1,101,004 pixels.";
+      }
+      if (!custom && !precise && Number(val("megapixels")) > 1) return "SVG output is 1 MP at most: pick an output size of 1 MP or less.";
+    }
+    if (transparent) {
+      // "background=transparent is not supported with mode=max." / "… with megapixels=8."
+      if (mode === "max") return "A transparent background does not work with the Max recipe.";
+      if (!custom && Number(val("megapixels")) === 8) return "A transparent background does not work at 8 MP.";
+    }
+    if (precise) {
+      // "precision=high (and mask_image) needs exactly one input image."
+      if (images !== 1) return "An exact or masked edit needs exactly one image to edit.";
+      // "precision=high is not supported with mode=cost: use mode=quality."
+      if (mode !== "quality") return "An exact or masked edit needs the Quality recipe.";
+    }
+    if (input.style_image) {
+      // "style_image is not supported with mode=max: use mode=quality."
+      if (mode === "max") return "A style reference does not work with the Max recipe.";
+      // "style_image with a source image requires mode=quality." (With Quality
+      // the two together do run, unlike what the model page says.)
+      if (images && mode !== "quality") return "A style reference with images to edit needs the Quality recipe.";
+    }
+    return null;
+  },
+};
+
+function requestConflict(model, input) {
+  const rule = model && REQUEST_RULES[model.id];
+  return rule ? rule(model, input) : null;
+}
 
 // The File behind every upload the run is about to use, by field, so the
 // gallery can keep the inputs beside the output and put them back later.
@@ -1889,7 +1967,20 @@ function providerErrorText(data, status, fallback) {
 // Bodies with neither key — every other provider, and Pruna's own validation
 // refusals ({message}) — read as providerErrorText always has.
 function failureText(data, http, fallback) {
-  const said = providerErrorText(data, http, fallback);
+  // A model Pruna has withdrawn answers 400 {error: "Missing or unsupported
+  // model", message: "The 'Model' header is required …", supported_models}
+  // (seen 2026-12-19 for five models then still listed here). The header is
+  // always sent, so its message points at the wrong cause.
+  if (data && data.error === "Missing or unsupported model") {
+    return { text: "Pruna no longer serves this model (it answered \"Missing or unsupported model\"). Pick another one.", retry: false };
+  }
+  // A run that fails on its inputs says "Prediction failed: Async prediction
+  // failed: ValueError: <reason>" (seen 2026-12-19); the reason is the news.
+  const said =
+    providerErrorText(data, http, fallback)
+      .replace(/^Prediction failed:\s*/, "")
+      .replace(/^Async prediction failed:\s*/, "")
+      .replace(/^[A-Z]\w*Error:\s*/, "") || providerErrorText(data, http, fallback);
   if (!data || typeof data !== "object") return { text: said, retry: false };
   const ended = data.status === "failed" || data.status === "canceled";
   const code = Number(data.status_code) || (ended && http >= 400 ? http : null);
@@ -1928,9 +2019,8 @@ function failureError(data, http, fallback) {
 //
 // Sync is no longer requested for anything: every generation now gets an id
 // back near-instantly and is polled, which is the same path forceAsync models
-// already used successfully. `forceAsync` in models.js is consequently inert —
-// left in place as documentation of which models are known to run especially
-// long, not because anything still reads it.
+// already used successfully. Nothing reads `forceAsync` any more, and the two
+// models that carried it have since been withdrawn by Pruna.
 // Fourteen of the forty-eight models never get a job id: Workers AI and xAI's
 // image endpoints run the whole generation inside the /api/generate request and
 // answer with the finished picture. Same fact handleGenerate dispatches on.
@@ -2518,6 +2608,7 @@ async function runJob(job) {
   try {
     let urls = null;
     let actualUsd = null;
+    let metadata = null;
     for (let resent = 0; ; resent++) {
       try {
         if (!job.id) {
@@ -2532,6 +2623,7 @@ async function runJob(job) {
           const r = await pollJob(job, (state) => ticker.set(state));
           urls = r.urls;
           actualUsd = r.actualUsd;
+          metadata = r.metadata;
         }
         break;
       } catch (err) {
@@ -2568,7 +2660,7 @@ async function runJob(job) {
       text = `Recovered the ${jobLabel(job)} you left running.`;
     } else {
       recordRuntime(job.modelId, secs);
-      const cost = job.model ? addSpend(job.model, job.input, urls.length, actualUsd) : "";
+      const cost = job.model ? addSpend(job.model, job.input, urls.length, actualUsd, metadata) : "";
       // Analytics lag inference slightly, so give it a moment before re-reading.
       setTimeout(refreshNeurons, 4000);
       text = `Done in ${secs}s.${cost ? " " + cost : ""}`;
@@ -2750,6 +2842,9 @@ async function pollJob(job, onState) {
       return {
         urls,
         actualUsd: typeof s.actual_cost_usd === "number" ? s.actual_cost_usd : null,
+        // What the run found out about itself, e.g. text-aware's has_text,
+        // which decides its rate.
+        metadata: s.metadata && typeof s.metadata === "object" ? s.metadata : null,
       };
     }
     // A failed Pruna prediction can answer HTTP 200 with {message, error} and
@@ -8194,8 +8289,8 @@ function fieldDefault(model, name) {
 }
 
 // How many seconds of video a run will bill for. An attached audio track wins:
-// p-video, p-video-2 and p-video-infiniteworlds all document audio as setting
-// the length and the duration field as ignored when one is present, so its
+// p-video and p-video-2 both document audio as setting the length and the
+// duration field as ignored when one is present, so its
 // probed length is what gets billed. Falls back to the duration setting, and to
 // nothing at all when neither is known — p-video-2 lets the length be left to
 // the model, and an estimate cannot be invented for that.
@@ -8218,7 +8313,8 @@ function upscaleTier(p, target, pixels) {
   return order.indexOf(own) > order.indexOf(target) ? own : target;
 }
 
-function estimateCost(model, input, outputCount) {
+// `metadata` is the finished job's own report, where there is one.
+function estimateCost(model, input, outputCount, metadata = null) {
   const p = model.price;
   if (!p || p.type === "variable" || p.type === "cf_neurons" || p.type === "cf_unpriced") return null;
   if (p.type === "flat") {
@@ -8311,8 +8407,15 @@ function estimateCost(model, input, outputCount) {
     return secs ? rate * secs : null;
   }
   // Rate depends on whether the model finds text in the image, which it decides
-  // during the run. Guessing either end would be worse than saying nothing.
-  if (p.type === "routed_text") return null;
+  // during the run. Guessing either end would be worse than saying nothing, but
+  // the finished status reports the finding as metadata.has_text (seen live on
+  // 2026-12-19: false on a photo with no text, true on a sign), so once the run
+  // is over the rate is known.
+  if (p.type === "routed_text") {
+    if (!metadata || typeof metadata.has_text !== "boolean") return null;
+    return (metadata.has_text ? p.usd.text : p.usd.noText) * (outputCount || 1);
+  }
+  if (p.type === "mp_mode") return mpModeCost(model, p, input);
   if (p.type === "video_second_draft") {
     // There is no duration field: the output runs as long as the source clip,
     // whose length was probed client-side when it was picked. Without that
@@ -8372,6 +8475,47 @@ function estimateCost(model, input, outputCount) {
   return null;
 }
 
+// p-image-2: one image per run, priced by mode and the tier of the size it
+// returns (see PRICING in models.js for the rules this follows).
+function mpModeCost(model, p, input) {
+  const dflt = (name) => (model.fields.find((f) => f.name === name) || {}).default;
+  const val = (name) => input[name] ?? dflt(name);
+  const at = (mp) => p.tiers.indexOf(mp);
+  // The first tier the pixel count fits; past the last bound is the top tier.
+  const tierOf = (px) => {
+    const i = p.maxPx.findIndex((max) => px <= max);
+    return i < 0 ? p.tiers.length - 1 : i;
+  };
+  const precise = val("precision") === "high" || Boolean(input.mask_image);
+  let row = p.usd[val("mode")];
+  let i;
+  if (precise && val("background") !== "transparent") {
+    // Returns the input's own size, scaled down above about 4.2 MP, and always
+    // runs in quality mode.
+    const src = (uploads.images || []).find((u) => u.url);
+    if (!src || !src.pixels) return null;
+    i = Math.min(tierOf(src.pixels), at(4));
+    row = p.usd.quality;
+  } else if (val("aspect_ratio") === "custom") {
+    const w = Number(val("width"));
+    const h = Number(val("height"));
+    if (!(w > 0 && h > 0)) return null;
+    // Scaled down above about 4.4 MP, so never past the 4 MP tier.
+    i = Math.min(tierOf(w * h), at(4));
+  } else if (input.style_image) {
+    i = at(1); // style transfer ignores megapixels and returns about 1 MP
+  } else {
+    i = at(Number(val("megapixels")));
+  }
+  if (!row || i < 0) return null;
+  // An SVG is traced from an image of 1 MP at most, and billed at that size.
+  if (val("output_format") === "svg") i = Math.min(i, at(1));
+  // Any picture in the request bills at least the 1 MP price.
+  const hasImage = (Array.isArray(input.images) && input.images.length) || input.style_image || input.mask_image;
+  if (hasImage) i = Math.max(i, at(1));
+  return row[i];
+}
+
 function fmtUsd(v) {
   const n = (v < 0.01 ? v.toFixed(4) : v.toFixed(3)).replace(/0+$/, "").replace(/\.$/, "");
   // Trailing zeros are stripped so $0.050 reads as $0.05, but that also turns
@@ -8381,8 +8525,8 @@ function fmtUsd(v) {
 }
 
 // `actualUsd` is a job's real dollar cost where the provider reports one (xAI
-// video), which beats any estimate.
-function addSpend(model, input, outputCount, actualUsd = null) {
+// video), which beats any estimate. `metadata` is the finished job's report.
+function addSpend(model, input, outputCount, actualUsd = null, metadata = null) {
   sessionRuns++;
 
   const neurons = estimateNeurons(model, input);
@@ -8412,10 +8556,14 @@ function addSpend(model, input, outputCount, actualUsd = null) {
     return `${fmtUsd(actualUsd)} (xAI's reported cost).`;
   }
 
-  const cost = estimateCost(model, input, outputCount);
+  const cost = estimateCost(model, input, outputCount, metadata);
   if (cost != null) sessionSpend += cost;
   updateSpendBar();
-  return cost == null ? "Cost: varies by settings." : `Est. ${fmtUsd(cost)}.`;
+  if (cost == null) return "Cost: varies by settings.";
+  // Say why a routed run cost what it did: the rate is the model's own call.
+  const routed = model.price && model.price.type === "routed_text";
+  const why = routed ? (metadata.has_text ? " (it found text in the image)" : " (it found no text in the image)") : "";
+  return `Est. ${fmtUsd(cost)}${why}.`;
 }
 
 // Actual neurons spent today, straight from Cloudflare analytics. Falls back

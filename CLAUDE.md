@@ -48,9 +48,10 @@ check the change is in it.
   the `enable_safety_filter` ones, `COPYRIGHT_FILTER_OFF` the
   `enable_copyright_filter` one. Filters carry `alwaysSend`, so they go out on
   every request even where off is Pruna's default. Give a model exactly the
-  filter names its spec entry and model page document: `disable_safety_checker`
-  and `enable_copyright_filter` pass validation on every model, documented or
-  not, so a passing probe does not show a name does anything.
+  filter names its spec entry and model page document. Since about 2026-12-19
+  the live API refuses undocumented filter names on almost every model, but a
+  passing probe still does not show a name does anything (wan-image-small and
+  p-image-rmbg accept an undocumented `enable_safety_filter`).
   `DOCUMENTED_FILTERS` in `test/worker.test.mjs` pins the list.
 - Pruna failure bodies carry `moderation` (set only on a moderation block) and
   `status_code` (422 block, 400 input, 503 moderation unavailable, 500 other,

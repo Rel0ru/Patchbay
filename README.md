@@ -3,12 +3,12 @@
 </p>
 
 Patchbay is a web front end for image and video generation and editing. It puts
-56 models from three providers behind one interface and runs entirely on
+52 models from three providers behind one interface and runs entirely on
 Cloudflare Workers — no server to maintain, no build step, no framework.
 
 | Provider | Models | Credentials |
 |----------|--------|-------------|
-| [Pruna AI](https://docs.api.pruna.ai/) | 38 | `PRUNA_API_KEY` |
+| [Pruna AI](https://docs.api.pruna.ai/) | 34 | `PRUNA_API_KEY` |
 | [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/models/) | 13 | none |
 | [xAI (Grok)](https://docs.x.ai/) | 5 | `XAI_API_KEY` |
 
@@ -39,7 +39,7 @@ Models, Improve in the middle, then Undo and Redo. *Models* picks the model Impr
 Describe's model is in the gallery's *Settings*, beside Describe itself. The interface carries no emoji.
 
 **One picker, grouped by task.** Models are filed under Image editing, Image
-generation, Video, Audio and LoRA training, each split by provider — provider decides
+generation, Video and Audio, each split by provider — provider decides
 what a model costs and which key it needs, and two of them ship FLUX.2 Klein 4B
 under the same name.
 
@@ -503,14 +503,13 @@ poll around.
 
 ## Models
 
-### Pruna (38)
+### Pruna (34)
 
 | Group | Models |
 |-------|--------|
-| Image editing | `p-image-edit`, `p-image-edit-lora`, `p-image-edit-text-aware`, `p-image-rmbg`, `p-image-try-on`, `p-try-on-glasses`, `p-image-upscale`, `qwen-image-edit-plus` |
-| Image generation | `flux-dev`, `flux-dev-lora`, `flux-2-klein-4b`, `qwen-image`, `qwen-image-fast`, `z-image-turbo`, `z-image-turbo-lora`, `z-image-turbo-small`, `p-image`, `p-image-lora`, `p-image-ideogram`, `wan-image-small` |
-| Video | `wan-t2v`, `wan-i2v`, `p-video`, `p-video-edit`, `p-video-2`, `p-video-2-pro`, `p-video-2-pro-reference`, `p-video-infiniteworlds`, `p-video-animate`, `p-video-replace`, `p-video-2-pro-replace`, `p-video-avatar`, `p-video-2-pro-avatar`, `p-video-2-pro-lipsync`, `p-video-upscale`, `vace` |
-| LoRA training | `p-image-trainer`, `p-image-edit-trainer` |
+| Image editing | `p-image-edit`, `p-image-2`, `p-image-edit-lora`, `p-image-edit-text-aware`, `p-image-rmbg`, `p-image-try-on`, `p-image-upscale`, `qwen-image-edit-plus` |
+| Image generation | `flux-dev`, `flux-dev-lora`, `flux-2-klein-4b`, `qwen-image`, `qwen-image-fast`, `z-image-turbo`, `z-image-turbo-lora`, `p-image`, `p-image-lora`, `p-image-ideogram`, `wan-image-small` |
+| Video | `wan-t2v`, `wan-i2v`, `p-video`, `p-video-edit`, `p-video-2`, `p-video-2-pro`, `p-video-2-pro-reference`, `p-video-animate`, `p-video-replace`, `p-video-2-pro-replace`, `p-video-avatar`, `p-video-2-pro-avatar`, `p-video-2-pro-lipsync`, `p-video-upscale`, `vace` |
 
 `p-video-edit` rewrites an existing clip from a text prompt, with up to 4
 optional reference images to guide identity or style. The source may be at most
@@ -521,8 +520,8 @@ duration the browser reads off your clip when you pick it.
 `p-video-2` takes the same inputs as `p-video` at roughly a 25% premium, and its
 Length box is blank by default: leave it that way and the model picks the length
 from the prompt. Nothing can be estimated in that case, and no estimate is shown
-rather than a guessed one. Where audio is attached to `p-video`, `p-video-2` or
-`p-video-infiniteworlds`, the track sets the length and therefore the bill, so
+rather than a guessed one. Where audio is attached to `p-video` or `p-video-2`,
+the track sets the length and therefore the bill, so
 the browser reads its duration and prices from that instead of the Length box.
 
 `p-video-2-pro-lipsync` re-renders the mouth of the person in a video to match
@@ -551,13 +550,39 @@ bills at the higher one, neither of which Pruna states. The browser cannot read
 a clip's frame rate, so a source above 30 fps with the rate left empty is
 estimated at the lower rate.
 
+`p-image-2` is Pruna's newest image model: it edits or combines up to 10
+images, or makes one from the prompt alone when none is attached. It adds a
+precise edit (Edit precision High, or an edit mask) that changes only what is
+asked and returns the input's own size, a style reference for new images, a
+transparent cut-out background and SVG output. It is priced per image by mode
+(Quality, Speed, Cost, Max) and by the size of the image returned, from $0.001
+to $0.07, $0.008 at the defaults; any picture in the request bills at least the
+1 MP price, and a precise edit bills the input's size, which the browser reads
+when the picture is picked. Its safety filter is on by Pruna's default, so off
+is sent, as everywhere else. Some settings are accepted one by one but refused
+together once the run starts (SVG above 1 MP or with Max, a transparent
+background at 8 MP or with Max, an exact or masked edit with other than one
+image or outside Quality, a style reference with Max, or with images outside
+Quality); the app stops those before sending and says what to change. A style
+reference together with images to edit does run in Quality, although the model
+page says the two cannot be combined.
+
 `p-image-rmbg` returns a transparent PNG and takes exactly one input, the image
 — no options at all. `p-image-edit-text-aware` routes to whichever edit model
 suits the input, which changes the price: $0.01 per output, or $0.03 when it
 detects text in the image. That decision happens during the run, so the app
-shows the range up front and no per-run estimate. Pruna documents its `turbo`
-as on by default; like every Turbo switch here it is not shown, and off is
-sent.
+shows the range up front, and prices the run once it finishes from the
+`metadata.has_text` the finished status reports. Its `turbo` defaults on; like
+every Turbo switch here it is not shown, and off is sent. As of 2026-12-19 it is
+no longer in Pruna's spec or model pages, but it still runs and its live schema
+matches the fields offered here.
+
+**Withdrawn by Pruna, so no longer listed:** `z-image-turbo-small`,
+`p-try-on-glasses`, `p-video-infiniteworlds`, `p-image-trainer` and
+`p-image-edit-trainer`. On 2026-12-19 each answered every request with
+`400 Missing or unsupported model`, and none is in Pruna's spec or model pages
+any more. If Pruna withdraws another, the app says so in those words rather than
+repeating Pruna's misleading "The 'Model' header is required".
 
 **`p-image-pro` is documented but not included.** As of 2026-09-08 every call to
 it — including a bare prompt — is refused before input validation with
@@ -576,12 +601,10 @@ rendered as a bare number — no bar, no percentage.
 LoRA variants (`*-lora`) take a weights URL and a strength scale, and several
 ship quick-pick presets. `p-image-lora` and `p-image-edit-lora` require weights
 from Pruna's own trainers; other sources are rejected by those two endpoints.
+Pruna has since withdrawn those trainers, so the presets and weights trained
+before then are what these two can use.
 The remaining variants accept HuggingFace URLs, and `z-image-turbo-lora` accepts
 any host.
-
-The two trainers emit a `.zip` of weights rather than an image, and are billed
-per 1,000 training steps. A run takes minutes to hours and its output link
-expires about 30 minutes after it finishes.
 
 ### Cloudflare Workers AI (13)
 
