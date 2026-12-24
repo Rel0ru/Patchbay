@@ -1,7 +1,7 @@
 # Patchbay
 
-A web front end for image and video generation across Pruna AI, xAI and
-Cloudflare Workers AI. One Cloudflare Worker (`src/worker.js`) proxies the
+A web front end for image, video and audio generation across Pruna AI, xAI, A2E
+and Cloudflare Workers AI. One Cloudflare Worker (`src/worker.js`) proxies the
 providers and hides their keys; the browser app is static files in `public/`.
 There is no build step and no framework.
 
@@ -29,8 +29,8 @@ npm run deploy        # wrangler deploy
 ```
 
 Secrets are set with `wrangler secret put` and are never in the repo:
-`PRUNA_API_KEY` (required), `XAI_API_KEY`, `APP_PASSWORD`, `CF_ACCOUNT_ID`,
-`CF_ANALYTICS_TOKEN`. After a deploy, confirm the live Worker serves the new
+`PRUNA_API_KEY` (required), `XAI_API_KEY`, `A2E_API_KEY`, `APP_PASSWORD`,
+`CF_ACCOUNT_ID`, `CF_ANALYTICS_TOKEN`. After a deploy, confirm the live Worker serves the new
 version, e.g. `curl -s https://patchbay.reloru.workers.dev/api/config` and
 check the change is in it.
 
@@ -38,6 +38,14 @@ check the change is in it.
 
 - `src/models.js` is the single source of truth for the catalogue: the Worker
   allow-lists model ids from it and serves it to the browser via `/api/config`.
+- A2E's catalogue is `src/a2e.js` (its extra field properties are described at
+  the top) and its Worker side is `src/a2e-api.js`: `FAMILIES` maps each task
+  family to its routes and result fields, `SHAPES` holds what a request needs
+  beyond one field per parameter. Its spec is
+  https://video.a2e.ai/dev/openapi-spec. `POST /v1/generation/quote` prices a
+  request without running it but does not validate it; an invalid enum value on
+  a start route is refused before anything is charged. `api.a2e.ai` answers 403
+  to a request with no User-Agent, which only shows on Cloudflare: Node adds one.
 - A field's `default` is what the UI shows; `apiDefault` is what the provider
   does when the field is omitted, where that differs. `buildInput()` in
   `public/app.js` omits any value equal to `apiDefault` (or `default` when

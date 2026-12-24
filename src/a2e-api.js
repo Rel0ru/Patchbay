@@ -427,12 +427,16 @@ function checkMedia(spec, input) {
 }
 
 // ── Talking to A2E ──────────────────────────────────────────────────────────
+// A Worker's fetch sends no User-Agent of its own, and api.a2e.ai answers a
+// request without one with a 403 web page (seen live 2026-12-24).
+const USER_AGENT = "api-client/1.0";
+
 async function call(env, method, path, body) {
   let res, text;
   try {
     res = await fetch(`${BASE}/${path}`, {
       method,
-      headers: { authorization: `Bearer ${env.A2E_API_KEY}`, ...(body ? { "content-type": "application/json" } : {}) },
+      headers: { authorization: `Bearer ${env.A2E_API_KEY}`, "user-agent": USER_AGENT, ...(body ? { "content-type": "application/json" } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     text = await res.text();

@@ -954,6 +954,7 @@ test("A2E: a request carries only declared fields, and never asks to skip the ch
   );
   assert.equal(calls[0].url, "https://api.a2e.ai/v1/userText2Image/start");
   assert.equal(calls[0].headers.get("authorization"), "Bearer sk_test");
+  assert.ok(calls[0].headers.get("user-agent"), "api.a2e.ai answers 403 without one, and a Worker adds none itself");
   assert.deepEqual(calls[0].body, { name: "a red door", model_type: "a2e", prompt: "a red door", resolution: "1080P", max_images: 2, input_images: [CDN], width: 1080, height: 2338 });
   assert.deepEqual(await res.json(), { id: `a2e_t2i_${oid(1)}.${oid(2)}` });
 });
