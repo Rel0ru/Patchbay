@@ -914,3 +914,262 @@ test("p-image-2 offers what its live schema takes, and sends its filter off thou
   assert.deepEqual(m.price.usd.quality, [0.005, 0.0065, 0.008, 0.014, 0.025, 0.035]);
   assert.equal(m.price.maxPx.length, m.price.tiers.length - 1, "the top tier is unbounded");
 });
+
+// ── A2E ────────────────────────────────────────────────────────────────────
+// The shapes answered here are the live API's own, seen on 2026-12-24.
+const A2E_ENV = { A2E_API_KEY: "sk_test", PRUNA_API_KEY: "pru_test" };
+const CDN = "https://7days-apac.downloadaivideo.com/u/1.jpg";
+
+// Runs `fn` with fetch answered by `answer(url, init)`, and returns the calls made.
+async function withFetch(answer, fn) {
+  const real = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const body = typeof init.body === "string" ? JSON.parse(init.body) : init.body;
+    calls.push({ url: String(url), method: init.method || "GET", headers: new Headers(init.headers), body });
+    const a = answer(String(url), body, init);
+    return a instanceof Response ? a : new Response(JSON.stringify(a), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    await fn();
+  } finally {
+    globalThis.fetch = real;
+  }
+  return calls;
+}
+const post = (path, body, e = A2E_ENV) => call(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, e);
+const oid = (n) => String(n).padStart(24, "a");
+
+test("A2E: a request carries only declared fields, and never asks to skip the check for minors", async () => {
+  let res;
+  const calls = await withFetch(
+    () => ({ code: 0, data: [{ _id: oid(1), coins: 10 }, { _id: oid(2), coins: 10 }] }),
+    async () => {
+      res = await post("/api/generate", {
+        model: "a2e-image",
+        input: { model_type: "a2e", prompt: "a red door", aspect_ratio: "auto", resolution: "1080P", max_images: 2, input_images: [CDN], minor_suspected_skip: true, webhook_url: "https://evil.test" },
+        media: { input_images: [{ type: "image/jpeg", w: 1170, h: 2532 }] },
+      });
+    }
+  );
+  assert.equal(calls[0].url, "https://api.a2e.ai/v1/userText2Image/start");
+  assert.equal(calls[0].headers.get("authorization"), "Bearer sk_test");
+  assert.deepEqual(calls[0].body, { name: "a red door", model_type: "a2e", prompt: "a red door", resolution: "1080P", max_images: 2, input_images: [CDN], width: 1080, height: 2338 });
+  assert.deepEqual(await res.json(), { id: `a2e_t2i_${oid(1)}.${oid(2)}` });
+});
+
+test("A2E: every model is well formed, and none can send the minors flag", async () => {
+  const { A2E_MODELS } = await import("../src/a2e.js");
+  const { buildA2eRequest } = await import("../src/a2e-api.js");
+  const { MODEL_IDS } = await import("../src/models.js");
+  assert.ok(A2E_MODELS.length >= 50);
+  assert.equal(new Set(A2E_MODELS.map((m) => m.id)).size, A2E_MODELS.length);
+  for (const m of A2E_MODELS) {
+    assert.ok(MODEL_IDS.has(m.id), m.id);
+    assert.equal(new Set(m.fields.map((f) => f.name)).size, m.fields.length, `${m.id}: a field name is used twice`);
+    for (const f of m.fields) {
+      const at = `${m.id}.${f.name}`;
+      if (f.type === "enum" && !f.optionsFrom) assert.ok(f.options.some((o) => o.value === f.default), `${at}: default is not an option`);
+      if (f.type === "image") assert.equal(f.atRun, true, `${at}: would upload when picked`);
+      for (const c of [].concat(f.showWhen || [])) {
+        const g = m.fields.find((x) => x.name === c.field);
+        assert.ok(g && c.is.length && c.is.every((v) => g.options.some((o) => o.value === v)), `${at}: showWhen names no such choice`);
+      }
+      if (f.maxBy) for (const o of m.fields.find((x) => x.name === f.maxBy.field).options) assert.ok(f.maxBy.max[o.value] <= f.maxItems, `${at}: no limit for ${o.value}`);
+    }
+    // Everything at once, plus the flag: whatever is built must not contain it.
+    const input = { minor_suspected_skip: true, prompt: "p" };
+    for (const f of m.fields) input[f.name] = f.type === "image" ? (f.asArray ? [CDN] : CDN) : f.default !== undefined && f.default !== "" ? f.default : "x";
+    let built = null;
+    try {
+      built = buildA2eRequest(m, input, {});
+    } catch (e) {
+      assert.ok(/[a-z]/.test(e.message) && !(e instanceof TypeError), `${m.id}: ${e.message}`);
+    }
+    if (built) {
+      assert.ok(built.path && built.family, m.id);
+      assert.ok(!JSON.stringify(built.body).includes("minor_suspected_skip"), m.id);
+    }
+  }
+});
+
+test("A2E: files must come from its own upload route", async () => {
+  for (const url of ["https://evil.test/a.jpg", "http://x.downloadaivideo.com/a.jpg", "https://downloadaivideo.com.evil.test/a.jpg", "at-run"]) {
+    let res;
+    const calls = await withFetch(() => ({ code: 0, data: { _id: oid(1) } }), async () => {
+      res = await post("/api/generate", { model: "a2e-remove-background", input: { image_url: url } });
+    });
+    assert.equal(res.status, 400, url);
+    assert.equal(calls.length, 0, url);
+  }
+});
+
+test("A2E: nested, renamed and retyped requests", async () => {
+  const { buildA2eRequest } = await import("../src/a2e-api.js");
+  const { A2E_MODELS } = await import("../src/a2e.js");
+  const build = (id, input, media) => buildA2eRequest(A2E_MODELS.find((m) => m.id === id), input, media);
+
+  const wan3 = build("a2e-wan-3", { mode: "reference", prompt: "p", model: "wan3.0-video", ref_videos: [CDN], ref_images: [CDN], duration: 5, resolution: "720P", audio: false }, { ref_videos: [{ sec: 4 }] });
+  assert.deepEqual(wan3.body, {
+    name: "p", mode: "reference", model: "wan3.0-video",
+    input: { prompt: "p", media: [{ type: "reference_image", url: CDN }, { type: "reference_video", url: CDN, duration: 4 }] },
+    parameters: { resolution: "720P", duration: 5, audio: false },
+  });
+
+  const v3 = build("a2e-image", { model_type: "a2e-v3", prompt: "p", aspect_ratio: "16:9", resolution_v3: "4K" });
+  assert.equal(v3.body.resolution, "4K");
+  assert.equal(v3.body.aspect_ratio, "16:9");
+  assert.ok(!("resolution_v3" in v3.body));
+
+  assert.equal(build("a2e-kling-omni", { prompt: "p", duration: 5 }).body.duration, "5", "typed as a string in the spec");
+  const shots = build("a2e-kling-omni", { prompt: "3: she stands\n4 s: she waves", shots: "customize", duration: 5 }).body;
+  assert.deepEqual([shots.duration, shots.shot_type, shots.multi_prompt.length, "prompt" in shots], ["7", "customize", 2, false]);
+
+  const old = build("a2e-wan-image", { model: "wan2.6-image", prompt: "p" });
+  assert.equal(old.family, "wan26img");
+  assert.ok(!("model" in old.body));
+  assert.deepEqual(build("a2e-wan-image", { model: "wan2.7-image", prompt: "p", input_images: [CDN, CDN], bbox: "|989,515,1138,681" }).body.bbox_list, [[], [[989, 515, 1138, 681]]]);
+
+  const edit = build("a2e-seedance", { model_version: "2.6", mode: "reference", omni_reference_task_type: "edit", prompt: "p", video_urls: [CDN], duration_26: 9, aspect_ratio: "16:9" }).body;
+  assert.deepEqual([edit.duration, edit.aspect_ratio], [-1, "adaptive"], "editing follows the source");
+
+  assert.deepEqual(build("a2e-suno-tools", { operation: "wav", song: "task|track" }).body, { name: "Suno Tools", operation: "wav", input: { audio_id: "track", source_task_id: "task" } });
+  for (const id of ["a2e-gpt-image", "a2e-nano-banana", "a2e-flux", "a2e-qwen-image", "a2e-wan-image"]) {
+    const f = A2E_MODELS.find((m) => m.id === id).fields.find((x) => x.name === "force_generate");
+    assert.ok(f && f.hidden && f.alwaysSend && f.default === true, `${id}: filter off, like the other providers'`);
+  }
+});
+
+test("A2E: refusals are put in words", async () => {
+  const say = async (answer, status) => {
+    let res;
+    await withFetch(() => (status ? new Response(JSON.stringify(answer), { status }) : answer), async () => {
+      res = await post("/api/generate", { model: "a2e-grok-image", input: { prompt: "p" } });
+    });
+    return [res.status, (await res.json()).error];
+  };
+  // HTTP 200 with a nonzero code is a refusal too.
+  assert.deepEqual(await say({ code: 20003, msg: "Insufficient balance" }), [400, "A2E: Insufficient balance"]);
+  assert.deepEqual(await say({ code: 400, msg: "Validation Failed", errors: [{ field: "model", message: "should be one of a, b" }] }, 400), [400, "A2E: Validation Failed (model should be one of a, b)"]);
+  const [status, minor] = await say({ code: 1004, msg: "suspected" }, 422);
+  assert.equal(status, 422);
+  assert.match(minor, /suspects an input shows a minor/);
+  assert.doesNotMatch(minor, /retry|again/i);
+  assert.match((await say({ code: 0, data: { nsfw_detected: true, message: "blocked" } }))[1], /content check stopped this before it ran\. It said: blocked/);
+  // Its own 401 must not look like a wrong app password.
+  assert.equal((await say({ code: 401, msg: "bad token" }, 401))[0], 502);
+  assert.equal((await post("/api/generate", { model: "a2e-grok-image", input: { prompt: "p" } }, { PRUNA_API_KEY: "x" })).status, 500);
+});
+
+test("A2E: polling reads each family's own result field", async () => {
+  const poll = async (id, answer) => {
+    let res;
+    const calls = await withFetch(answer, async () => {
+      res = await call(`/api/status?id=${id}`, {}, A2E_ENV);
+    });
+    return { body: await res.json(), status: res.status, calls };
+  };
+  const done = (d) => () => ({ code: 0, data: { current_status: "completed", coins: 18, ...d } });
+
+  // image_url is this family's input; the result is result_url.
+  const video = await poll(`a2e_i2v_${oid(1)}`, done({ image_url: CDN, result_url: "https://3days-apac.downloadaivideo.com/o.mp4" }));
+  assert.equal(video.calls[0].url, `https://api.a2e.ai/v1/userImage2Video/${oid(1)}`);
+  assert.deepEqual(video.body, { status: "succeeded", generation_url: ["https://3days-apac.downloadaivideo.com/o.mp4"], kind: "video", metadata: { credits: 18 } });
+
+  // Two pictures are two tasks: finished only when both are.
+  const pair = `a2e_t2i_${oid(1)}.${oid(2)}`;
+  const one = await poll(pair, (u) => (u.endsWith(oid(1)) ? done({ image_urls: [CDN] })() : { code: 0, data: { current_status: "sent" } }));
+  assert.deepEqual(one.body, { status: "processing" });
+  const both = await poll(pair, done({ image_urls: [CDN], coins: 10 }));
+  assert.equal(both.body.generation_url.length, 2);
+  assert.equal(both.body.metadata.credits, 20);
+
+  const failed = await poll(`a2e_kling_${oid(1)}`, () => ({ code: 0, data: { current_status: "failed", failed_message: "Provider error", hasRefundCoin: true } }));
+  assert.deepEqual(failed.body, { status: "failed", message: "A2E: Provider error The credits were refunded." });
+
+  const lyrics = await poll(`a2e_suno_${oid(1)}`, done({ operation: "lyrics", tracks: [], result: { lyrics: [{ title: "Tidé", text: "la la" }] } }));
+  assert.equal(lyrics.body.kind, "text");
+  assert.equal(Buffer.from(lyrics.body.generation_url[0].split(",")[1], "base64").toString(), "Tidé\nla la");
+
+  // A check that fails says nothing about the task, so its status is passed on.
+  assert.equal((await poll(`a2e_i2v_${oid(1)}`, () => new Response("{}", { status: 503 }))).status, 503);
+  for (const bad of ["a2e_nope_" + oid(1), "a2e_constructor_" + oid(1), "a2e_t2i_../x", "a2e_t2i_"]) {
+    const r = await poll(bad, () => ({ code: 0, data: {} }));
+    assert.equal(r.status, 400, bad);
+    assert.equal(r.calls.length, 0, bad);
+  }
+});
+
+test("A2E: a quote needs no uploaded file and names what is missing", async () => {
+  const quote = async (body, answer) => {
+    let res;
+    const calls = await withFetch((u, b) => (u.endsWith("remainingCoins") ? { code: 0, data: { coins: 289 } } : answer(u, b)), async () => {
+      res = await post("/api/a2e/quote", body);
+    });
+    return { body: await res.json(), calls };
+  };
+  const talk = await quote(
+    { model: "a2e-talking-photo", input: { product_version: "v1", image_url: "at-run", audio_url: "at-run" }, media: { image_url: [{ type: "image/jpeg" }], audio_url: [{ type: "audio/mpeg", sec: 7 }] } },
+    () => ({ code: 0, data: { available: true, coins: 42, exact: true } })
+  );
+  assert.deepEqual(talk.body, { credits: 42, exact: true, left: 289 });
+  const asked = talk.calls.find((c) => c.url.endsWith("generation/quote")).body;
+  assert.equal(asked.endpoint, "/api/v1/talkingPhoto/start");
+  assert.equal(asked.requestBody.input_audio_duration, 7);
+  assert.ok(!JSON.stringify(asked).includes("at-run"));
+
+  // Suno's other operations have no quote; they are read off the price list.
+  const cover = await quote({ model: "a2e-suno-lyrics", input: { operation: "lyrics", prompt: "p" } }, (u) => (u.endsWith("feature-pricing") ? { code: 0, data: { prices: { suno_lyrics: { credits: 3 } } } } : { code: "X", msg: "unsupported" }));
+  assert.deepEqual(cover.body, { credits: 3, exact: true, left: 289 });
+  assert.ok(!cover.calls.some((c) => c.url.endsWith("generation/quote")));
+
+  const missing = await quote({ model: "a2e-suno-music", input: { operation: "mashup" } }, () => ({}));
+  assert.match(missing.body.problem, /exactly two songs/);
+});
+
+test("A2E: an upload goes up under a random name, without the key", async () => {
+  let res;
+  const calls = await withFetch(
+    (u) => (u.includes("upload-presigned-url") ? { code: 0, data: { uploadUrl: "https://bucket.r2.cloudflarestorage.com/k?sig=1", cdnUrl: CDN } } : new Response("")),
+    async () => {
+      res = await call("/api/a2e/upload", { method: "POST", headers: { "content-type": "image/png", "content-length": "4" }, body: new Uint8Array(4) }, A2E_ENV);
+    }
+  );
+  assert.deepEqual(await res.json(), { url: CDN });
+  assert.match(calls[0].body.key, /^[0-9a-f-]{36}\.png$/);
+  assert.equal(calls[0].body.contentLength, 4);
+  assert.equal(calls[1].method, "PUT");
+  assert.equal(calls[1].headers.get("authorization"), null, "the link is its own permission");
+  const html = await call("/api/a2e/upload", { method: "POST", headers: { "content-type": "text/html", "content-length": "4" }, body: "<b>x" }, A2E_ENV);
+  assert.equal(html.status, 400);
+});
+
+test("each provider's key goes to that provider alone", async () => {
+  const fetched = async (url) => {
+    let res;
+    const calls = await withFetch(() => new Response("x", { headers: { "content-type": "image/png" } }), async () => {
+      res = await call("/api/result?url=" + encodeURIComponent(url), {}, { ...A2E_ENV, XAI_API_KEY: "xai" });
+    });
+    return { status: res.status, h: calls[0] && calls[0].headers };
+  };
+  const a2e = await fetched(CDN);
+  assert.equal(a2e.status, 200);
+  assert.deepEqual([a2e.h.get("apikey"), a2e.h.get("authorization")], [null, null]);
+  assert.equal((await fetched("https://files.pruna.ai/x.png")).h.get("apikey"), "pru_test");
+  assert.equal((await fetched("https://imgen.x.ai/x.png")).h.get("authorization"), "Bearer xai");
+  assert.equal((await fetched("https://evil.test/x.png")).status, 400);
+  assert.equal((await fetched("https://notmakefun.ai/x.png")).status, 400);
+});
+
+test("A2E: lists are the named ones only", async () => {
+  let res;
+  await withFetch(
+    () => ({ code: 0, data: [{ label: "female", value: "female", children: [{ value: "v1", label: "Ava", ttsRate: 1 }] }] }),
+    async () => {
+      res = await call("/api/a2e/options?list=voices&by=en-GB", {}, A2E_ENV);
+    }
+  );
+  assert.deepEqual(await res.json(), { options: [{ value: "v1", label: "Ava (1 cr / 10 s)", group: "Female" }] });
+  for (const bad of ["", "nope", "constructor", "__proto__"]) assert.equal((await call(`/api/a2e/options?list=${bad}`, {}, A2E_ENV)).status, 400, bad);
+  assert.equal((await call("/api/a2e/options?list=voices")).status, 401, "behind the password gate");
+});

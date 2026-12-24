@@ -449,8 +449,8 @@ const SECTION_ORDER = [
   ["Video", "xai"],
 ];
 const GROUP_ORDER = ["Image editing", "Image generation", "Video", "Audio"];
-const PROVIDER_ORDER = ["pruna", "xai", "workers-ai"];
-const PROVIDER_LABEL = { pruna: "Pruna", xai: "xAI", "workers-ai": "Workers AI" };
+const PROVIDER_ORDER = ["pruna", "xai", "a2e", "workers-ai"];
+const PROVIDER_LABEL = { pruna: "Pruna", xai: "xAI", a2e: "A2E", "workers-ai": "Workers AI" };
 
 function buildModelSelect() {
   const sel = $("model-select");
@@ -580,7 +580,8 @@ function probeMediaMeta(file) {
     // A picture's pixel area: a p-image-2 precise edit returns the input's own
     // size and bills by it. Read only for a model priced that way, so picking
     // a large photo elsewhere loads nothing extra.
-    const sizePriced = currentModel && currentModel.price && currentModel.price.type === "mp_mode";
+    // A2E's sizes follow the attached picture's shape.
+    const sizePriced = currentModel && currentModel.price && ["mp_mode", "a2e_credits"].includes(currentModel.price.type);
     if (file.type.startsWith("image/") && sizePriced) {
       const url = URL.createObjectURL(file);
       const img = new Image();
@@ -588,7 +589,7 @@ function probeMediaMeta(file) {
         URL.revokeObjectURL(url);
         resolve(result);
       };
-      img.onload = () => end(img.naturalWidth * img.naturalHeight ? { pixels: img.naturalWidth * img.naturalHeight } : null);
+      img.onload = () => end(img.naturalWidth * img.naturalHeight ? { pixels: img.naturalWidth * img.naturalHeight, w: img.naturalWidth, h: img.naturalHeight } : null);
       img.onerror = () => end(null);
       img.src = url;
       return;
@@ -619,7 +620,7 @@ function probeMediaMeta(file) {
       // Pixel area, which picks p-video-upscale's tier: its sizes are pixel-area
       // presets, so a portrait clip is the same tier as its landscape twin.
       const pixels = w * h || null;
-      done(durationSec ? { durationSec, resBucket, pixels } : null);
+      done(durationSec ? { durationSec, resBucket, pixels, w, h } : null);
     };
     el.onerror = () => done(null);
     el.src = url;
@@ -687,7 +688,8 @@ function defaultSteps(model) {
 
 function priceBlurb(model) {
   const p = model.price;
-  if (!p) return "";
+  // A2E quotes each run as the form stands, in the line above Generate.
+  if (!p || p.type === "a2e_credits") return "";
   if (p.type === "cf_neurons" && (p.perKChars != null || p.perAudioMin != null)) return speechRateBlurb(p);
   if (p.type === "cf_neurons") {
     if (p.free) {
@@ -853,7 +855,7 @@ function renderFields() {
   visibilityRows = [];
 
   const fields = currentModel.fields;
-  const modeNames = new Set(fields.filter((f) => f.showWhen).map((f) => f.showWhen.field));
+  const modeNames = new Set(fields.flatMap((f) => conditionsOf(f).map((c) => c.field)));
   const primary = primaryFieldOf(currentModel);
   const mode = [];
   const inputs = [];
@@ -904,7 +906,7 @@ function renderFields() {
   PROMPT_TOOLS.classList.toggle("hidden", !primary);
 
   // Re-evaluate conditional fields whenever the field they depend on changes.
-  for (const name of new Set(currentModel.fields.filter((f) => f.showWhen).map((f) => f.showWhen.field))) {
+  for (const name of modeNames) {
     const el = wrap.querySelector(`[data-field="${name}"]`);
     if (el) el.addEventListener("change", () => { applyVisibility(); refreshOptionState(); });
   }
@@ -1014,6 +1016,7 @@ function inputControl(f) {
   if (f.type === "enum") {
     const s = document.createElement("select");
     s.dataset.field = f.name;
+    if (f.optionsFrom) return liveSelect(f, s);
     for (const o of f.options) {
       const opt = document.createElement("option");
       opt.value = String(o.value);
@@ -1032,9 +1035,122 @@ function inputControl(f) {
   return i;
 }
 
+// A choice whose options live in the provider's account — voices, avatars,
+// songs made before — and are read when the form is drawn. `optionsBy` names
+// the field that narrows them (a voice's language); `pictures` shows them as
+// pictures to tap, the select itself staying hidden behind them.
+//
+// A value put back from a saved session arrives before the list does, so it is
+// kept as an option of its own until the list confirms it.
+function liveSelect(f, s) {
+  const wrap = document.createElement("div");
+  wrap.className = "live-select";
+  if (f.multiple) {
+    s.multiple = true;
+    s.size = 4;
+  }
+  const grid = f.pictures ? document.createElement("div") : null;
+  const note = document.createElement("p");
+  note.className = "help live-note";
+  wrap.appendChild(s);
+  if (grid) {
+    grid.className = "pic-options";
+    s.classList.add("hidden");
+    wrap.appendChild(grid);
+  }
+  wrap.appendChild(note);
+
+  const add = (parent, value, label) => {
+    const o = document.createElement("option");
+    o.value = value;
+    o.textContent = label;
+    parent.appendChild(o);
+    return o;
+  };
+  const markPicture = () => {
+    if (grid) for (const b of grid.children) b.setAttribute("aria-pressed", String(b.dataset.value === s.value));
+  };
+  s.addEventListener("change", markPicture);
+
+  let asked = 0;
+  const load = async () => {
+    const mine = ++asked;
+    const by = f.optionsBy ? $("gen-form").querySelector(`[data-field="${f.optionsBy}"]`) : null;
+    note.textContent = "Loading…";
+    let options = [];
+    let problem = "";
+    try {
+      const res = await api(`/api/a2e/options?list=${encodeURIComponent(f.optionsFrom)}&by=${encodeURIComponent(by ? by.value : "")}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      options = data.options || [];
+    } catch (e) {
+      problem = e.message;
+    }
+    // The language changed again while this one loaded, or the form is gone.
+    if (mine !== asked || !wrap.isConnected) return;
+    const chosen = Array.from(s.selectedOptions).map((o) => o.value).filter(Boolean);
+    if (problem) {
+      note.textContent = `Could not load the list: ${problem} `;
+      note.appendChild(button("Try again", "linkish", load));
+      return;
+    }
+    s.innerHTML = "";
+    if (!f.multiple) add(s, "", options.length ? "Choose…" : "None yet");
+    const groups = new Map();
+    for (const o of options) {
+      let parent = s;
+      if (o.group) {
+        if (!groups.has(o.group)) {
+          const g = document.createElement("optgroup");
+          g.label = o.group;
+          s.appendChild(g);
+          groups.set(o.group, g);
+        }
+        parent = groups.get(o.group);
+      }
+      add(parent, o.value, o.label).selected = chosen.includes(o.value);
+    }
+    if (grid) {
+      grid.innerHTML = "";
+      for (const o of options) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "pic-option";
+        b.dataset.value = o.value;
+        b.title = o.label;
+        const img = document.createElement("img");
+        img.loading = "lazy";
+        img.alt = "";
+        if (o.image) img.src = o.image;
+        const name = document.createElement("span");
+        name.textContent = o.label;
+        b.append(img, name);
+        b.addEventListener("click", () => {
+          s.value = o.value;
+          s.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        grid.appendChild(b);
+      }
+      markPicture();
+    }
+    note.textContent = options.length ? "" : "Nothing to choose from yet.";
+    schedulePrice();
+  };
+  // After the whole form exists, since the field it depends on may come later.
+  setTimeout(() => {
+    if (!wrap.isConnected) return;
+    const by = f.optionsBy && $("gen-form").querySelector(`[data-field="${f.optionsBy}"]`);
+    if (by) by.addEventListener("change", load);
+    load();
+  });
+  return wrap;
+}
+
 // Each provider wants a different encoding, so the File is kept and re-encoded
 // on demand rather than assuming one format.
 async function encodeForField(f, file) {
+  if (f.atRun) return AT_RUN;                          // A2E: uploaded when Generate is pressed
   if (f.asDataUri) return await fileToDataUri(file);   // xAI: data: URI in JSON
   if (f.asBase64) return await fileToBase64(file);     // Workers AI: inline bytes
   const fd = new FormData();                            // Pruna: upload, use the URL
@@ -1158,6 +1274,7 @@ function adoptFiles(f, files, redraw, failPrefix) {
     uploads[f.name].push(placeholder);
     probeMediaMeta(file).then((meta) => {
       if (meta) Object.assign(placeholder, meta);
+      schedulePrice();
     });
     encodeForField(f, file)
       .then((url) => { placeholder.url = url; placeholder.uploading = false; })
@@ -1180,6 +1297,14 @@ function fileNoun(f) {
   if (accept.startsWith("video/")) return "video";
   if (accept === "image/*" || !accept) return "image";
   return "file";
+}
+
+// How many files a field takes right now: some models' limit depends on the
+// version picked.
+function maxItemsOf(f) {
+  if (!f.maxBy) return f.maxItems || 1;
+  const el = $("gen-form").querySelector(`[data-field="${f.maxBy.field}"]`);
+  return (el && f.maxBy.max[el.value]) || f.maxItems || 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -1439,6 +1564,7 @@ async function openMaskEditor(file) {
 function imageControl(f) {
   const box = document.createElement("div");
   const maxItems = f.maxItems || 1;
+  const limit = () => maxItemsOf(f);
   const noun = f.maskFor ? "mask" : fileNoun(f);
   const input = document.createElement("input");
   input.type = "file";
@@ -1489,6 +1615,7 @@ function imageControl(f) {
     });
   }
 
+  const hint = maxItems > 1 ? document.createElement("p") : null;
   const updateLabel = () => {
     if (draw) {
       const have = (uploads[f.name] || []).length > 0;
@@ -1502,8 +1629,11 @@ function imageControl(f) {
       status.textContent = n ? (uploads[f.name][0].name || "1 file") : `No ${noun} chosen`;
     } else {
       pick.textContent = n ? `Add ${noun}` : `Choose ${noun}(s)`;
-      status.textContent = n ? `${n} of ${maxItems} chosen` : `No ${noun}s chosen`;
-      pick.disabled = n >= maxItems;
+      const max = limit();
+      status.textContent = n > max ? `${n} chosen, but this version takes ${max}` : n ? `${n} of ${max} chosen` : `No ${noun}s chosen`;
+      status.classList.toggle("err", n > max);
+      pick.disabled = n >= max;
+      if (hint) hint.textContent = `Up to ${max} file${max === 1 ? "" : "s"}.`;
     }
   };
 
@@ -1548,6 +1678,7 @@ function imageControl(f) {
   };
 
   const sync = () => {
+    if (f.maxBy) updateLabel();
     if (!draw) return;
     const src = maskSource();
     const stale = uploads[f.name].filter((u) => u.maskSource && u.maskSource !== src);
@@ -1569,7 +1700,7 @@ function imageControl(f) {
       uploads[f.name].length = 0;
     }
     for (const picked of files) {
-      if (uploads[f.name].length >= maxItems) break;
+      if (uploads[f.name].length >= limit()) break;
       const file = await ownCopy(picked);
       const placeholder = { file, url: null, name: file.name, isImage: file.type.startsWith("image/"), preview: null, uploading: true };
       if (placeholder.isImage) placeholder.preview = URL.createObjectURL(file);
@@ -1577,6 +1708,7 @@ function imageControl(f) {
       redraw();
       probeMediaMeta(file).then((meta) => {
         if (meta) Object.assign(placeholder, meta);
+        schedulePrice();
       });
       try {
         placeholder.url = await encodeForField(f, file);
@@ -1601,8 +1733,12 @@ function imageControl(f) {
   // Adopt files carried over from the previously selected model. Skipped for a
   // field the current mode hides -- adopting there swallowed the file into a
   // control the user cannot see, which looked like the upload disappearing.
+  // An A2E model often lists several kinds of input, so there only files of the
+  // kind the field takes: a photo must not land in the video slot above it.
   if (carryFiles.length && fieldVisible(f)) {
-    adoptFiles(f, carryFiles.splice(0, maxItems - uploads[f.name].length), redraw, "Could not carry image over");
+    const fits = carryFiles.filter((file) => !f.atRun || fieldTakesFile(f, file)).slice(0, limit() - uploads[f.name].length);
+    carryFiles = carryFiles.filter((file) => !fits.includes(file));
+    adoptFiles(f, fits, redraw, "Could not carry image over");
   }
 
   // Files put back from the last session's snapshot. Field-keyed rather than a
@@ -1620,10 +1756,8 @@ function imageControl(f) {
   box.appendChild(input);
   box.appendChild(row);
   box.appendChild(thumbs);
-  if (maxItems > 1) {
-    const hint = document.createElement("p");
+  if (hint) {
     hint.className = "help";
-    hint.textContent = `Up to ${maxItems} files.`;
     box.appendChild(hint);
   }
   if (noun === "audio") box.appendChild(voicePanel(f, redraw));
@@ -1636,7 +1770,7 @@ function imageControl(f) {
 // and the MP3 it returns becomes this field's file exactly as a picked one
 // would — replacing whatever was there, since each of these fields holds one.
 function voicePanel(f, redraw) {
-  const speech = MODELS.filter((m) => m.kind === "audio");
+  const speech = MODELS.filter((m) => m.kind === "audio" && m.provider === "workers-ai");
   const det = document.createElement("details");
   det.className = "tts-panel";
   const sum = document.createElement("summary");
@@ -1891,6 +2025,7 @@ function optionChanged(f, row) {
   // wrapArray fields read back as [1] while their default is 1, which flagged
   // 2nd LoRA strength on every render for the same reason: comparing the sent
   // shape against the declared one.
+  if (f.multiple) return v.length > 0;
   const bare = f.wrapArray && Array.isArray(v) && v.length === 1 ? v[0] : v;
   return bare !== (f.default === undefined ? "" : f.default);
 }
@@ -1899,18 +2034,26 @@ function optionChanged(f, row) {
 // model's modes — e.g. the source video belongs to Edit and Extend but not to
 // Generate. Hidden rows are also skipped by buildInput, so a value left behind
 // from another mode is never sent.
+// It can be a list, and then every condition has to hold.
 let visibilityRows = [];
 
+const conditionsOf = (f) => (f.showWhen ? [].concat(f.showWhen) : []);
+
 function fieldVisible(f) {
-  if (!f.showWhen) return true;
-  const el = $("gen-form").querySelector(`[data-field="${f.showWhen.field}"]`);
-  const v = el ? el.value : undefined;
-  return f.showWhen.is.includes(v);
+  return conditionsOf(f).every((c) => {
+    const el = $("gen-form").querySelector(`[data-field="${c.field}"]`);
+    return c.is.includes(el ? el.value : undefined);
+  });
 }
 
 function applyVisibility() {
   for (const r of visibilityRows.concat(optionRows.filter((r) => r.f.showWhen))) {
     r.row.hidden = !fieldVisible(r.f);
+  }
+  // A section none of whose fields apply goes with them, its divider included.
+  for (const sec of $("fields").querySelectorAll(".form-section")) {
+    const rows = [...sec.querySelectorAll(".field, .opt-row")];
+    if (rows.length) sec.hidden = rows.every((r) => r.hidden);
   }
 }
 
@@ -1922,6 +2065,7 @@ function refreshOptionState() {
   updateChatNote();
   refreshReuseLabels();
   for (const k of Object.keys(fieldUI)) if (fieldUI[k].sync) fieldUI[k].sync();
+  schedulePrice();
   for (const r of optionRows) {
     if (r.f.showWhen && !fieldVisible(r.f)) {
       r.row.classList.remove("changed");
@@ -1980,6 +2124,7 @@ function readControlValue(f, scope) {
     const v = parseFloat(el.value);
     return f.wrapArray ? [v] : v;
   }
+  if (f.multiple) return Array.from(el.selectedOptions).map((o) => o.value).filter(Boolean);
   if (f.type === "enum") {
     const match = f.options.find((o) => String(o.value) === el.value);
     return match ? match.value : el.value;
@@ -2040,7 +2185,8 @@ function buildInput() {
       input[f.name] = v; // an upload is only ever present because it was chosen
       continue;
     }
-    if (touchedNames.has(f.name) || v !== apiDefaultOf(f)) input[f.name] = v;
+    // `sendAll` models get every shown value: see a2e.js.
+    if (currentModel.sendAll || touchedNames.has(f.name) || v !== apiDefaultOf(f)) input[f.name] = v;
   }
   return { input, missing };
 }
@@ -2143,6 +2289,22 @@ $("gen-form").addEventListener("submit", (e) => {
     setup: currentSetupSnapshot(),
   };
   const files = attachedFilesByField();
+  if (model.provider === "a2e") {
+    submitting = true;
+    refreshGenerate();
+    prepareA2e(model, input).then(
+      ({ input: ready, media }) => {
+        submitting = false;
+        startJob({ model, input: ready, media, meta, files });
+      },
+      (err) => {
+        submitting = false;
+        refreshGenerate();
+        setStatus(err.message, "err");
+      }
+    );
+    return;
+  }
   if (model.provider !== "pruna") {
     startJob({ model, input, meta, files });
     return;
@@ -2162,6 +2324,151 @@ $("gen-form").addEventListener("submit", (e) => {
     }
   );
 });
+
+// ---------------------------------------------------------------------------
+// A2E: files go up when Generate is pressed, and the price is asked in advance
+//
+// A2E charges a credit for each upload link, and its runs cost from 1 to
+// several hundred credits out of a small balance. So a file is only uploaded
+// once it is about to be used, the same file is not uploaded twice while its
+// link still works, and what the form would cost is shown as it is filled in.
+// ---------------------------------------------------------------------------
+// Stands in for a file's link until the run is sent.
+const AT_RUN = "at-run";
+const A2E_LINKS_KEY = "patchbay_a2e_links";
+// Upload links live three days; one this old is treated as gone.
+const A2E_LINK_MS = 2 * 24 * 60 * 60 * 1000;
+
+// What the browser measured about each attached file, in the order the input
+// lists them: the Worker sizes, prices and labels a request with it.
+function mediaOf(model) {
+  const out = {};
+  for (const f of model.fields) {
+    if (f.type !== "image" || !fieldVisible(f)) continue;
+    const list = (uploads[f.name] || []).filter((u) => u.url);
+    if (list.length) out[f.name] = list.map((u) => ({ type: u.file ? u.file.type : "", sec: u.durationSec || 0, w: u.w || 0, h: u.h || 0 }));
+  }
+  return out;
+}
+
+function a2eLinks() {
+  try {
+    const v = JSON.parse(localStorage.getItem(A2E_LINKS_KEY));
+    const now = Date.now();
+    return Object.fromEntries(Object.entries(v || {}).filter(([, l]) => l && l.url && now - l.at < A2E_LINK_MS));
+  } catch {
+    return {};
+  }
+}
+
+async function a2eUpload(file) {
+  // The type is part of the key: the link serves the file under it.
+  const key = `${await hashBytes(await file.arrayBuffer())}|${file.type}`;
+  const known = a2eLinks()[key];
+  if (known) return known.url;
+  const res = await api("/api/a2e/upload", { method: "POST", headers: { "content-type": file.type || "application/octet-stream" }, body: file });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.url) throw new Error(data.error || `HTTP ${res.status}`);
+  try {
+    localStorage.setItem(A2E_LINKS_KEY, JSON.stringify({ ...a2eLinks(), [key]: { url: data.url, at: Date.now() } }));
+  } catch {
+    /* storage unavailable — the next run uploads it again */
+  }
+  return data.url;
+}
+
+async function a2eQuote(model, input, media) {
+  const res = await api("/api/a2e/quote", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: model.id, input, media }),
+    retry: true,
+    timeoutMs: 20000,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// Everything that can be checked for nothing is checked before the first
+// upload is paid for: too many files, an incomplete form, too few credits.
+async function prepareA2e(model, input) {
+  for (const f of model.fields) {
+    const n = f.type === "image" && fieldVisible(f) ? (uploads[f.name] || []).length : 0;
+    if (n > maxItemsOf(f)) throw new Error(`${f.label}: this version takes ${maxItemsOf(f)}, and ${n} are attached.`);
+  }
+  const media = mediaOf(model);
+  const files = attachedFilesByField();
+  setStatus("Checking the price…", "load");
+  // A price that cannot be had is no reason not to run.
+  const quote = await a2eQuote(model, input, media).catch(() => ({}));
+  if (quote.problem) throw new Error(quote.problem);
+  if (quote.credits != null && quote.left != null && quote.credits > quote.left) {
+    throw new Error(`This run costs ${quote.credits.toLocaleString()} A2E credits and ${quote.left.toLocaleString()} are left. Nothing was sent.`);
+  }
+  const total = Object.values(files).reduce((n, l) => n + l.length, 0);
+  const ready = { ...input };
+  let done = 0;
+  for (const [name, list] of Object.entries(files)) {
+    const urls = [];
+    for (const file of list) {
+      setStatus(`Uploading file ${++done} of ${total}…`, "load");
+      try {
+        urls.push(await a2eUpload(file));
+      } catch (e) {
+        throw new Error(`Upload failed: ${e.message}`);
+      }
+    }
+    ready[name] = Array.isArray(input[name]) ? urls : urls[0];
+  }
+  return { input: ready, media };
+}
+
+let priceTimer = null;
+let priceAsked = 0;
+let a2eLeft = null; // the last balance A2E reported
+
+function setPriceLine(text) {
+  const el = $("run-price");
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle("hidden", !text);
+}
+
+const leftText = () => (a2eLeft == null ? "" : ` · ${a2eLeft.toLocaleString()} left`);
+
+// Asked a moment after the form stops changing. Asking is free.
+function schedulePrice() {
+  clearTimeout(priceTimer);
+  const mine = ++priceAsked;
+  if (!currentModel || currentModel.provider !== "a2e") {
+    setPriceLine("");
+    return;
+  }
+  const model = currentModel;
+  priceTimer = setTimeout(async () => {
+    if (mine !== priceAsked) return;
+    const { input, missing } = buildInput();
+    // A prompt does not change the price, so its absence should not hide it;
+    // text to be spoken does, and a missing file or choice might.
+    const blocking = model.fields.filter((f) => missing.includes(f.label) && (f.type === "image" || f.type === "enum" || f.name === "msg"));
+    if (blocking.length) return setPriceLine(`The price shows once \u201c${blocking[0].label}\u201d is filled in${leftText()}`);
+    for (const f of model.fields) if (missing.includes(f.label) && fieldVisible(f)) input[f.name] = "…";
+    let q;
+    try {
+      q = await a2eQuote(model, input, mediaOf(model));
+    } catch (e) {
+      if (mine === priceAsked) setPriceLine(e.message);
+      return;
+    }
+    if (typeof q.left === "number") a2eLeft = q.left;
+    if (mine !== priceAsked) return;
+    if (q.problem) setPriceLine(q.problem);
+    else if (q.credits == null) setPriceLine(`A2E gives no price in advance for this one${leftText()}`);
+    else setPriceLine(`${q.exact ? "" : "About "}${q.credits.toLocaleString()} A2E credit${q.credits === 1 ? "" : "s"}${leftText()}`);
+    updateSpendBar();
+  }, 600);
+}
 
 // Settings a model's schema accepts one by one but refuses together. Pruna only
 // finds these once the run starts, about 2 s in, as a failed prediction with
@@ -2843,13 +3150,14 @@ function jobProgress(job, state, secs) {
   renderJobs();
 }
 
-function startJob({ model, input, meta, files }) {
+function startJob({ model, input, media, meta, files }) {
   // A run started while another is still going joins it on screen: each result
   // is added as it lands. One started with nothing running replaces the panel.
   if (!jobs.length) clearResultPanel();
   const job = newJob({ modelId: model.id, kind: model.kind, meta });
   // In memory only, for the cost estimate once it finishes.
   job.input = input;
+  job.media = media;
   // The inputs are copied into the gallery's own store while the job runs, so
   // the result can be reused with them later. A run with nothing attached
   // records that too: reusing it must clear what is attached then.
@@ -2932,6 +3240,7 @@ async function runJob(job) {
           urls = r.urls;
           actualUsd = r.actualUsd;
           metadata = r.metadata;
+          if (r.kind) job.kind = r.kind;
         }
         break;
       } catch (err) {
@@ -2973,6 +3282,7 @@ async function runJob(job) {
       setTimeout(refreshNeurons, 4000);
       text = `Done in ${secs}s.${cost ? " " + cost : ""}`;
     }
+    if (metadata && typeof metadata.note === "string") text += ` ${metadata.note}`;
     finishJob(job, { ok: true, text, galleryId: archived[0] || null });
   } catch (err) {
     const forgotten = err.message === FORGOTTEN;
@@ -3010,7 +3320,7 @@ async function submitJob(job, { resend = false } = {}) {
     const res = await api("/api/generate", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: job.modelId, input: job.input }),
+      body: JSON.stringify({ model: job.modelId, input: job.input, ...(job.media ? { media: job.media } : {}) }),
     });
     const data = await res.json().catch(() => ({}));
     const returned = timer.at();
@@ -3025,6 +3335,7 @@ async function submitJob(job, { resend = false } = {}) {
     if (data.status === "succeeded") {
       const urls = outputUrls(data);
       if (!urls.length) throw noOutputError(data);
+      if (RESULT_KINDS.includes(data.kind)) job.kind = data.kind;
       return urls;
     }
     if (data.status === "failed" || data.status === "error" || data.status === "canceled") {
@@ -3153,6 +3464,8 @@ async function pollJob(job, onState) {
         // What the run found out about itself, e.g. text-aware's has_text,
         // which decides its rate.
         metadata: s.metadata && typeof s.metadata === "object" ? s.metadata : null,
+        // A swap returns a picture or a clip by what went in; the reply says which.
+        kind: RESULT_KINDS.includes(s.kind) ? s.kind : null,
       };
     }
     // A failed Pruna prediction can answer HTTP 200 with {message, error} and
@@ -3167,7 +3480,7 @@ async function pollJob(job, onState) {
       throw failureError(s, http, "Generation failed.");
     }
     onState(s.status || "processing");
-    await jobSleep(job, job.kind === "image" ? IMAGE_POLL_MS : age > SLOW_AFTER_MS ? SLOW_POLL_MS : POLL_MS);
+    await jobSleep(job, job.model && job.model.pollMs ? job.model.pollMs : job.kind === "image" ? IMAGE_POLL_MS : age > SLOW_AFTER_MS ? SLOW_POLL_MS : POLL_MS);
   }
 }
 
@@ -3530,7 +3843,7 @@ function snapshotFieldValues() {
     if (f.type === "image") continue;
     const el = form.querySelector(`[data-field="${f.name}"]`);
     if (!el) continue;
-    out[f.name] = f.type === "bool" ? el.checked : el.value;
+    out[f.name] = f.type === "bool" ? el.checked : f.multiple ? Array.from(el.selectedOptions).map((o) => o.value) : el.value;
   }
   return out;
 }
@@ -3721,7 +4034,16 @@ function applyRestoredFields(meta) {
     const el = form.querySelector(`[data-field="${f.name}"]`);
     if (!el) continue;
     const v = values[f.name];
-    if (f.type === "bool") {
+    if (f.optionsFrom) {
+      // The list is still loading; hold the value as an option until it is in.
+      for (const one of [].concat(v || []).filter(Boolean)) {
+        const o = document.createElement("option");
+        o.value = String(one);
+        o.textContent = "Saved choice";
+        el.appendChild(o);
+        o.selected = true;
+      }
+    } else if (f.type === "bool") {
       el.checked = Boolean(v);
     } else if (el.tagName === "SELECT") {
       // An enum whose options changed since the save keeps its default rather
@@ -4345,7 +4667,7 @@ function recordParams(rec) {
   const primary = primaryFieldOf(model);
   for (const f of model.fields) {
     if (f.type === "image" || f === primary || f.hidden || !(f.name in fields)) continue;
-    if (f.showWhen && fields[f.showWhen.field] !== undefined && !f.showWhen.is.includes(fields[f.showWhen.field])) continue;
+    if (conditionsOf(f).some((c) => fields[c.field] !== undefined && !c.is.includes(fields[c.field]))) continue;
     const raw = fields[f.name];
     let display;
     let isDefault;
@@ -5517,7 +5839,8 @@ function asUrlList(v) {
   return (Array.isArray(v) ? v : [v]).filter(Boolean);
 }
 
-const isMediaUrl = (v) => typeof v === "string" && /^(https?:|data:(image|video|audio)\/)/.test(v);
+const isMediaUrl = (v) => typeof v === "string" && /^(https?:|data:(image|video|audio|text)\/)/.test(v);
+const RESULT_KINDS = ["image", "video", "audio", "text", "file"];
 
 // The output of a finished job. Pruna documents `generation_url`; `output` and
 // `output_url` are older shapes. Should a reply carry none of those, any media
@@ -5752,6 +6075,19 @@ async function showResult(prunaUrls, kind, meta, { timer, onDisplayed } = {}) {
       a.controls = true;
       a.className = "result-audio";
       item.appendChild(a);
+    } else if (kind === "text") {
+      // Words rather than media: lyrics, or that a voice is ready.
+      const words = document.createElement("pre");
+      words.className = "text-result";
+      words.textContent = blob ? await blob.text() : "The text could not be read.";
+      item.appendChild(words);
+      box.appendChild(item);
+      const actions = document.createElement("div");
+      actions.className = "result-actions";
+      const copy = button("Copy", "secondary", () => copyText(words.textContent, copy, "Copy"));
+      actions.appendChild(copy);
+      item.appendChild(actions);
+      continue;
     } else if (kind === "file") {
       // Not previewable media (e.g. a trained LoRA .zip) — just a plain link.
       const box2 = document.createElement("div");
@@ -5818,10 +6154,17 @@ const REUSE_FALLBACK_MODEL = { image: "p-image-edit", video: "p-video-edit", aud
 
 // The "image" field type is reused for audio, video and .zip slots via accept,
 // so a result only belongs in a field that takes its own kind.
+// Some take either a picture or a clip ("image/*,video/*").
 function fieldTakes(f, kind) {
+  return (f.accept || "image/*").split(",").some((a) => a.trim().startsWith(`${kind}/`));
+}
+
+// The same question of a file in hand. A field that takes files by extension
+// (a .zip) names no kind, and one with no type of its own could be anything.
+function fieldTakesFile(f, file) {
+  const kind = (file.type || "").split("/")[0];
   const accept = f.accept || "image/*";
-  if (kind === "audio") return accept.startsWith("audio/");
-  return kind === "video" ? accept.startsWith("video/") : accept.startsWith("image/");
+  return !kind || !/(image|video|audio)\//.test(accept) || fieldTakes(f, kind);
 }
 
 // Where a generated result would land if it were reused right now: the first
@@ -5837,7 +6180,7 @@ function reuseTarget(kind = "image") {
   for (const f of currentModel.fields) {
     if (f.type !== "image" || !fieldTakes(f, kind)) continue;
     if (!fieldVisible(f)) continue;
-    if ((uploads[f.name] || []).length >= (f.maxItems || 1)) continue;
+    if ((uploads[f.name] || []).length >= maxItemsOf(f)) continue;
     return f;
   }
   return null;
@@ -5936,7 +6279,7 @@ function useGeneratedAsInput(blob, index, kind = "image") {
   }
 }
 
-function extFromType(type, kind) {
+function extFromType(type, kind, linked) {
   const map = {
     "image/jpeg": "jpg",
     "image/jpg": "jpg",
@@ -5944,11 +6287,16 @@ function extFromType(type, kind) {
     "image/webp": "webp",
     "video/mp4": "mp4",
     "video/webm": "webm",
+    "image/gif": "gif",
+    "image/svg+xml": "svg",
     "audio/mpeg": "mp3",
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+    "audio/mp4": "m4a",
     "application/zip": "zip",
     "application/x-zip-compressed": "zip",
   };
-  return map[(type || "").toLowerCase()] || (kind === "video" ? "mp4" : kind === "audio" ? "mp3" : kind === "file" ? "zip" : "jpg");
+  return map[(type || "").toLowerCase()] || linked || (kind === "video" ? "mp4" : kind === "audio" ? "mp3" : kind === "file" ? "zip" : "jpg");
 }
 
 // Saving must never navigate the page. A plain <a download> sends iOS Safari to
@@ -5978,7 +6326,9 @@ function downloadButton(prunaUrl, kind, index, total, blob) {
         if (!res.ok) throw new Error("HTTP " + res.status);
         return await res.blob();
       })());
-      const ext = extFromType(bytes.type, kind);
+      // A type the map does not know keeps the extension its link has.
+      const linked = /\.([a-z0-9]{2,4})$/i.exec(prunaUrl.startsWith("data:") ? "" : prunaUrl.split(/[?#]/)[0]);
+      const ext = extFromType(bytes.type, kind, linked && linked[1].toLowerCase());
       const name = `pruna-${Date.now()}${total > 1 ? "-" + (index + 1) : ""}.${ext}`;
       await saveBlob(bytes, name);
     } catch (err) {
@@ -8550,6 +8900,7 @@ function initPromptLibrary() {
 let sessionSpend = 0;
 let sessionRuns = 0;
 let sessionNeurons = 0;
+let sessionA2e = 0;
 const CF_FREE_NEURONS = 10000; // Workers AI free allowance per day, resets 00:00 UTC
 const CF_USD_PER_NEURON = 0.011 / 1000; // $0.011 per 1,000 neurons beyond the allowance
 const CF_NEURON_WARN_AT = 0.8; // the spend bar turns amber at 8,000 of the 10,000
@@ -8837,6 +9188,17 @@ function fmtUsd(v) {
 function addSpend(model, input, outputCount, actualUsd = null, metadata = null) {
   sessionRuns++;
 
+  // A2E reports what each task was charged; a synchronous one (speech, a
+  // watermark) does not, and the balance then speaks for itself.
+  if (model.price && model.price.type === "a2e_credits") {
+    const credits = metadata && typeof metadata.credits === "number" ? metadata.credits : null;
+    if (credits != null) sessionA2e += credits;
+    // The balance on the price line is from before this run.
+    schedulePrice();
+    updateSpendBar();
+    return credits == null ? "" : `${credits.toLocaleString()} A2E credit${credits === 1 ? "" : "s"}.`;
+  }
+
   const neurons = estimateNeurons(model, input);
   if (neurons != null) {
     sessionNeurons += neurons;
@@ -8934,6 +9296,10 @@ function updateSpendBar() {
 
   // Pruna bills in dollars and has no usage API, so it stays an estimate.
   if (sessionSpend > 0) parts.push(`Pruna ~${fmtUsd(sessionSpend)} this session (est.)`);
+
+  if (sessionA2e > 0 || a2eLeft != null) {
+    parts.push(`A2E ${sessionA2e.toLocaleString()} credits this session${a2eLeft == null ? "" : `, ${a2eLeft.toLocaleString()} left`}`);
+  }
 
   if (!parts.length) parts.push("no usage recorded yet");
   if (sessionRuns > 0) parts.push(`${sessionRuns} run${sessionRuns === 1 ? "" : "s"} this session`);

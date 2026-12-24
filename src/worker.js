@@ -33,6 +33,7 @@ import {
   JUDGE_USD_PER_IMAGE,
   JUDGE_MAX_IMAGES,
 } from "./models.js";
+import { A2E_MEDIA_HOST, isA2eJob, optionsA2e, pollA2e, quoteA2e, startA2e, uploadA2e } from "./a2e-api.js";
 
 const MODELS_BY_ID = new Map(MODELS.map((m) => [m.id, m]));
 
@@ -207,6 +208,15 @@ async function route(request, env, ctx) {
       if (path === "/api/upload" && request.method === "POST") {
         return await handleUpload(request, env);
       }
+      if (path === "/api/a2e/upload" && request.method === "POST") {
+        return await uploadA2e(request, env);
+      }
+      if (path === "/api/a2e/quote" && request.method === "POST") {
+        return await quoteA2e(request, env);
+      }
+      if (path === "/api/a2e/options" && request.method === "GET") {
+        return await optionsA2e(url, env);
+      }
       if (path === "/api/improve-prompt" && request.method === "POST") {
         return await handleImprovePrompt(request, env);
       }
@@ -249,12 +259,18 @@ async function handleGenerate(request, env) {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object") return json({ error: "Invalid JSON body." }, 400);
 
-  const { model, input } = body;
+  const { model, input, media } = body;
   if (!MODEL_IDS.has(model)) return json({ error: `Unknown model: ${model}` }, 400);
   if (!input || typeof input !== "object") return json({ error: "Missing input object." }, 400);
 
   const spec = MODELS_BY_ID.get(model);
   if (spec.provider === "workers-ai") return await runWorkersAI(spec, input, env);
+  if (spec.provider === "a2e") {
+    const t0 = Date.now();
+    const out = await startA2e(spec, input, media, env);
+    out.headers.set(UPSTREAM_HEADER, String(Date.now() - t0));
+    return out;
+  }
   if (spec.provider === "xai") {
     return spec.xaiAsync ? await runXaiVideoStart(spec, input, env) : await runXai(spec, input, env);
   }
@@ -1458,6 +1474,11 @@ async function handleStatus(request, env, url) {
     out.headers.set(UPSTREAM_HEADER, String(Date.now() - t0));
     return out;
   }
+  if (isA2eJob(id)) {
+    const out = await pollA2e(id, env);
+    out.headers.set(UPSTREAM_HEADER, String(Date.now() - t0));
+    return out;
+  }
 
   const res = await fetch(`${PRUNA_BASE}/predictions/status/${encodeURIComponent(id)}`, {
     headers: { apikey: env.PRUNA_API_KEY },
@@ -1521,16 +1542,17 @@ async function handleResult(request, env, url) {
   } catch {
     return json({ error: "Invalid url." }, 400);
   }
-  // SSRF guard: only proxy Pruna's own hosts.
-  const allowedHost = /(^|\.)pruna\.ai$/.test(parsed.hostname) || /(^|\.)x\.ai$/.test(parsed.hostname);
-  if (parsed.protocol !== "https:" || !allowedHost) {
-    return json({ error: "Refusing to proxy a URL outside Pruna and xAI." }, 400);
+  // SSRF guard: only proxy the providers' own hosts, and send each key to its
+  // own provider alone. A2E's files are on public links and need no key.
+  const isPruna = /(^|\.)pruna\.ai$/.test(parsed.hostname);
+  const isXai = /(^|\.)x\.ai$/.test(parsed.hostname);
+  if (parsed.protocol !== "https:" || !(isPruna || isXai || A2E_MEDIA_HOST.test(parsed.hostname))) {
+    return json({ error: `Refusing to proxy a URL outside Pruna, xAI and A2E (${parsed.hostname}).` }, 400);
   }
 
-  const isXai = /(^|\.)x\.ai$/.test(parsed.hostname);
   const t0 = Date.now();
   const upstream = await fetch(parsed.toString(), {
-    headers: isXai ? { authorization: `Bearer ${env.XAI_API_KEY}` } : { apikey: env.PRUNA_API_KEY },
+    headers: isPruna ? { apikey: env.PRUNA_API_KEY } : isXai ? { authorization: `Bearer ${env.XAI_API_KEY}` } : {},
   });
   if (!upstream.ok) {
     return json({ error: `Delivery fetch failed (${upstream.status}).` }, upstream.status);

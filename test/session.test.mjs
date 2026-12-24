@@ -1330,10 +1330,123 @@ console.log(`engine: ${ENGINE_NAME} ${browser.version()}`);
   }
   check(`all ${ids.length} models render with sane undo state`, broken.length === 0, broken.join("; "));
   check(
-    "the promptless models are the four expected",
-    promptless.join(",") === "p-image-rmbg,p-image-upscale,p-video-upscale,p-video-2-pro-lipsync",
+    "the promptless models are the four Pruna ones and A2E's tools",
+    promptless.join(",") ===
+      "p-image-rmbg,p-image-upscale,p-video-upscale,p-video-2-pro-lipsync,a2e-remove-background,a2e-face-swap,a2e-head-swap,a2e-try-on," +
+        "a2e-upscale-image,a2e-watermark,a2e-avatar-video,a2e-create-avatar,a2e-dubbing,a2e-caption-removal,a2e-upscale-video," +
+        "a2e-voice-clone,a2e-suno-tools,a2e-suno-voice,a2e-kling-asset",
     promptless.join(",")
   );
+  await page.close();
+  await context.close();
+}
+
+// ── A2E: fields by version, uploads at Generate, the price line ───────────
+{
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  let page = await open(context);
+  const a2e = async (q) => await (await fetch(BASE + "__a2e" + (q ? "?quote=" + encodeURIComponent(JSON.stringify(q)) : ""))).json();
+  const shown = (name) => page.evaluate((n) => {
+    const row = document.querySelector(`#fields [data-field="${n}"]`).closest(".opt-row, .field");
+    return getComputedStyle(row).display !== "none";
+  }, name);
+  await a2e({ credits: 10, exact: true, left: 289 });
+
+  await page.selectOption("#model-select", "a2e-image");
+  check("a field of another version is not on screen", !(await shown("resolution_v3")) && (await shown("resolution")) && !(await shown("width")));
+  await page.selectOption('[data-field="model_type"]', "a2e-v3");
+  await page.selectOption('[data-field="aspect_ratio"]', "custom");
+  check("switching version swaps its fields in", (await shown("resolution_v3")) && !(await shown("resolution")) && (await shown("width")));
+  await page.waitForFunction(() => /10 A2E credits · 289 left/.test(document.querySelector("#run-price").textContent));
+  check("the price of the run and the balance show above Generate", true);
+
+  // Each upload link costs a credit, so nothing goes up until it is used.
+  const before = (await a2e()).a2eUploads;
+  await page.setInputFiles(".file-input", imgPath);
+  await page.waitForSelector(".thumbs .thumb img");
+  await page.selectOption("#model-select", "a2e-gpt-image");
+  await page.waitForSelector(".thumbs .thumb img");
+  check("picking a file and switching models uploads nothing", (await a2e()).a2eUploads === before);
+
+  await page.fill(promptSel, "make it blue");
+  await page.locator("#generate-btn").click();
+  await page.waitForSelector("#status.ok");
+  let sent = await (await fetch(BASE + "__generate")).json();
+  check("Generate uploads the file and sends its link", (await a2e()).a2eUploads === before + 1 && /downloadaivideo\.com/.test(sent.input.input_images[0]), JSON.stringify(sent.input));
+  check("the file's measurements go along", sent.media.input_images[0].type === "image/png" && sent.media.input_images[0].w === 1, JSON.stringify(sent.media));
+  check("every shown value is sent, and no other version's", sent.input.quality === "medium" && sent.input.resolution === "1K" && !("quality_15" in sent.input) && sent.input.force_generate === true, JSON.stringify(sent.input));
+  await page.locator("#generate-btn").click();
+  await page.waitForFunction(() => document.querySelectorAll("#result .result-item").length === 1 && document.querySelector("#status.ok"));
+  await page.waitForTimeout(300);
+  check("a second run with the same file reuses its link", (await a2e()).a2eUploads === before + 1);
+
+  // Refused before the upload is paid for.
+  await page.evaluate(() => localStorage.removeItem("patchbay_a2e_links"));
+  await a2e({ credits: 300, exact: true, left: 289 });
+  await page.locator("#generate-btn").click();
+  await page.waitForSelector("#status.err");
+  check("a run the balance cannot cover is not sent", /costs 300 A2E credits and 289 are left/.test(await page.locator("#status").textContent()) && (await a2e()).a2eUploads === before + 1);
+  await a2e({ problem: "A mashup needs exactly two songs.", left: 289 });
+  await page.locator("#generate-btn").click();
+  await page.waitForFunction(() => /mashup/.test(document.querySelector("#status").textContent));
+  check("an incomplete form is refused in words, with nothing uploaded", (await a2e()).a2eUploads === before + 1);
+  await a2e({ credits: 10, exact: true, left: 289 });
+
+  // Limits by version: Nano Banana 3 takes 14, FLUX 2 Pro 8, V1 two.
+  await page.selectOption("#model-select", "a2e-image");
+  check("the file limit follows the version", (await page.locator(".file-status").first().textContent()).includes("1 of 2"));
+  await page.selectOption('[data-field="model_type"]', "a2e-v3");
+  check("and changes with it", (await page.locator(".file-status").first().textContent()).includes("1 of 16"));
+
+  // A photo carried over must not land in the video slot listed above it.
+  await page.selectOption("#model-select", "a2e-actor-swap");
+  const slots = await page.evaluate(() => [uploads.video_url.length, uploads.image_url.length].join(","));
+  check("a carried photo skips a field that takes video", slots === "0,1", slots);
+
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  check("no horizontal overflow with an A2E model at 390px", overflow <= 0, `overflow=${overflow}px`);
+
+  // What comes back decides how it is shown, not the catalogue.
+  await page.selectOption("#model-select", "a2e-face-swap");
+  await page.evaluate(() => { for (const k of ["video_url", "face_url"]) fieldUI[k].box.querySelector("input").dataset.k = k; });
+  await page.setInputFiles('input[data-k="video_url"]', imgPath);
+  if (!(await page.evaluate(() => uploads.face_url.length))) await page.setInputFiles('input[data-k="face_url"]', imgPath);
+  await fetch(BASE + "__statusbody?b=" + encodeURIComponent(JSON.stringify({ status: "succeeded", generation_url: ["https://3days-apac.downloadaivideo.com/x/out.mp4"], kind: "video", metadata: { credits: 7 } })));
+  await page.locator("#generate-btn").click();
+  await page.waitForSelector("#result video");
+  await page.waitForSelector("#status.ok");
+  check("a swap that returns a clip is shown as one", (await page.locator("#result video").count()) === 1);
+  check("the credits A2E reports are what is shown", /7 A2E credits\./.test(await page.locator("#status").textContent()), await page.locator("#status").textContent());
+
+  await page.selectOption("#model-select", "a2e-suno-lyrics");
+  await page.fill(promptSel, "a song");
+  const words = "Verse\nÉté & <b>rain</b>";
+  await fetch(BASE + "__statusbody?b=" + encodeURIComponent(JSON.stringify({ status: "succeeded", generation_url: ["data:text/plain;charset=utf-8;base64," + Buffer.from(words).toString("base64")], kind: "text" })));
+  await page.locator("#generate-btn").click();
+  await page.waitForSelector("#result .text-result");
+  check("words come back as text, with a Copy button", (await page.locator(".text-result").textContent()) === words && (await page.locator("#result .result-actions button").first().textContent()) === "Copy");
+
+  // Choices read from the account.
+  await page.selectOption("#model-select", "a2e-avatar-video");
+  await page.waitForSelector(".pic-option");
+  await page.locator(".pic-option").nth(1).click();
+  check("tapping an avatar picks it", (await page.locator('[data-field="avatar"]').inputValue()) === "0:b2" && (await page.locator(".pic-option").nth(1).getAttribute("aria-pressed")) === "true");
+
+  await page.selectOption("#model-select", "a2e-speech");
+  const voices = (l) => page.waitForFunction((x) => [...document.querySelector('[data-field="tts_id"]').options].some((o) => o.value === x + "-2"), l);
+  await voices("en-US");
+  await page.selectOption('[data-field="locale"]', "fr-FR");
+  await voices("fr-FR");
+  await page.selectOption('[data-field="tts_id"]', "fr-FR-2");
+  check("a language brings its own voices", true);
+  await settle(page);
+  await page.close();
+  page = await open(context);
+  await voices("fr-FR");
+  check("a chosen voice survives a reopen", (await page.locator('[data-field="tts_id"]').inputValue()) === "fr-FR-2");
+  await page.selectOption("#model-select", "p-image-edit");
+  await page.waitForTimeout(800);
+  check("no A2E price on another provider's model", await page.locator("#run-price").isHidden());
   await page.close();
   await context.close();
 }
