@@ -3,7 +3,7 @@
 </p>
 
 Patchbay is a web front end for image and video generation and editing. It puts
-52 models from three providers behind one interface and runs entirely on
+104 models from four providers behind one interface and runs entirely on
 Cloudflare Workers — no server to maintain, no build step, no framework.
 
 | Provider | Models | Credentials |
@@ -11,6 +11,7 @@ Cloudflare Workers — no server to maintain, no build step, no framework.
 | [Pruna AI](https://docs.api.pruna.ai/) | 34 | `PRUNA_API_KEY` |
 | [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/models/) | 9 | none |
 | [xAI (Grok)](https://docs.x.ai/) | 5 | `XAI_API_KEY` |
+| [A2E](https://video.a2e.ai/dev) (also MakeFun) | 56 | `A2E_API_KEY` |
 
 A further 25 models run behind the prompt tools rather than appearing in the
 picker: 18 Workers AI models rewrite prompts, 18 hold the chat, 6 vision models
@@ -233,8 +234,20 @@ scores the generated image on screen or, failing that, the attached ones, and it
 says which — with an inline link to a file picker for anything else, which also
 reaches batch mode (up to 10 images against a shared prompt).
 
+**A2E credits.** A2E bills in its own credits, from 1 to several hundred a run.
+With one of its models picked, a line above Generate shows what the form as it
+stands would cost and how many credits are left, asked of A2E's quote route
+about half a second after the last change; asking is free. Runs that route does
+not price are worked out from A2E's live price list, and the few in neither
+(dubbing, eye contact, Kling Elements, finishing a Kling draft) say so. A run
+that costs more than is left, or that is missing something, is stopped before
+anything is sent. The finished run shows the credits A2E says it charged.
+
 **Uploads.** Init images, edit references, start and end frames, masks, and
-source video or audio are proxied to the provider and referenced by URL.
+source video or audio are proxied to the provider and referenced by URL. A2E
+charges a credit for each upload link, so for its models a file goes up when
+Generate is pressed rather than when it is picked, and the same file is not
+uploaded again for two days (its links last three).
 
 **Reuse an output as an input.** A finished image can go straight back in as
 the thing to edit or as a reference, without a trip through the camera roll.
@@ -464,13 +477,17 @@ expiry breaks its own signature.
 ```
 Browser (public/)  ──►  Cloudflare Worker (src/worker.js)  ──┬──►  Pruna AI API
    static UI                                                 ├──►  xAI API
+                                                             ├──►  A2E API (src/a2e-api.js)
                                                              └──►  Workers AI (env.AI)
 
    /api/config          catalog + auth flag                 (public)
    /api/token           short-lived signed token for /api/result
    /api/generate        dispatches on the model's provider
-   /api/status          polls async jobs (Pruna, xAI video)
+   /api/status          polls async jobs (Pruna, xAI video, A2E)
    /api/upload          proxies file uploads
+   /api/a2e/upload      streams a file to A2E's storage          (1 credit)
+   /api/a2e/quote       what a run would cost, and credits left
+   /api/a2e/options     voices, avatars, songs and other live lists
    /api/result          streams media back, adds credentials, no-store
    /api/improve-prompt  copy-edits a prompt via Workers AI      (event stream)
    /api/describe        captions an image via Workers AI       (event stream)
@@ -483,7 +500,8 @@ Browser (public/)  ──►  Cloudflare Worker (src/worker.js)  ──┬──
    /api/neurons         current-day Workers AI neuron spend
 ```
 
-`src/models.js` is the single source of truth. The Worker uses it to allow-list
+`src/models.js` is the single source of truth, with A2E's entries in
+`src/a2e.js`. The Worker uses it to allow-list
 models and to serve `/api/config`; the browser renders its entire UI from the
 same data. Each model carries a `provider` tag and `handleGenerate` dispatches
 on it, so adding a model is usually a catalog edit alone.
@@ -707,6 +725,44 @@ its Mode field:
 `grok-imagine-video-1.5` is not a straight upgrade: it publishes a 1080p rate
 that 1.0 does not and accepts preset voices, but costs more per second.
 
+### A2E (56)
+
+| Group | Models |
+|-------|--------|
+| Image generation | A2E Image (V1–V3), Z-Image Turbo, Seedream 4.5–5.5, Nano Banana (six versions), GPT Image 1.5–2.6, FLUX 2 Pro / 3 Klein, Grok Imagine Image 2.0, Qwen Image 2.0/3.0, Wan 2.6/2.7 Image, Kling Image 3.0/4.0 |
+| Image editing | Remove Background, Split into Layers, Face Swap, Head Swap, Virtual Try-On, Product in Hand, Photobook, Upscale Image, Add Watermark |
+| Video | A2E Video, Wan 2.5–2.7, Wan 2.6 Reference, Wan 3.0, Wan Spicy, Happy Wan, HappyHorse, Kling 2.6/3.0, Kling 4.0, Kling 4.5 Preview, Kling Omni, Seedance 1.5 and 2.0–2.6, Veo 3.1, Grok Imagine Video, Hailuo, MiniMax H3, PixVerse V7, Talking Photo, Talking Video, Avatar Video, Create Avatar, Motion Transfer, Actor Swap, Dubbing, Remove Captions, Upscale Video, Add Sound to Video, Kling Element or Voice |
+| Audio | A2E Speech, Clone a Voice, Seed Audio, Suno Music, Sounds, Lyrics, Tools and Voice |
+
+A2E (a2e.ai) and MakeFun (makefun.ai) are one service under two names: one key
+reads the same account and balance on both. The app uses `api.a2e.ai`, whose
+spec has everything MakeFun's has plus face swap, head swap and try-on.
+
+One entry covers a family of versions, and picking the version or mode shows
+only the settings it takes. Every shown setting is sent, unlike Pruna's and
+xAI's: what A2E does with a missing one differs by version and by plan. Some
+menus are read from the account as the form opens — voices, avatars, songs made
+before, Kling Elements, drafts.
+
+Moderation follows the rest of the app: where a model has a switch for the
+adult-content check (`force_generate`, `nsfw_checker`), it is sent off. A2E's
+`minor_suspected_skip`, which continues a run after it suspects a minor in an
+input, is not offered or sent; that block is reported and the run ends.
+
+Run live on 2026-12-24, through this app or its Worker: A2E Image, A2E Video,
+Nano Banana, GPT Image, Wan 2.7 Image, Qwen Image, Kling Image, Upscale Image,
+Face Swap, Add Watermark, A2E Speech and Suno Lyrics. The rest are built from the published
+spec and priced by A2E's quote route, which does not check a whole request.
+Some models need a paid A2E account; A2E's refusal is shown in its own words.
+
+Results stay on A2E's servers for three days; the gallery keeps its own copy of
+images and videos, as for every provider.
+
+Not offered: listing, renaming and deleting tasks on A2E's side, webhooks,
+changing an avatar's background, A2E's own prompt expander (Improve does that
+job), and three routes A2E itself has retired (image edit, and the old video
+avatar upload and training).
+
 ## Deployment
 
 Requires Node 22.19+ (wrangler 4.173's floor) and a Cloudflare account.
@@ -719,6 +775,7 @@ npx wrangler secret put PRUNA_API_KEY      # Pruna API key
 
 # Optional
 npx wrangler secret put XAI_API_KEY        # enables the xAI / Grok models
+npx wrangler secret put A2E_API_KEY        # enables the A2E models (starts sk_)
 npx wrangler secret put APP_PASSWORD       # enables the password gate
 npx wrangler secret put CF_ACCOUNT_ID      # enables /api/neurons reporting
 npx wrangler secret put CF_ANALYTICS_TOKEN # requires Account Analytics: Read
@@ -747,6 +804,7 @@ Put the same values in a git-ignored `.dev.vars` and run `npm run dev`:
 # .dev.vars
 PRUNA_API_KEY=pru_...
 XAI_API_KEY=xai-...
+A2E_API_KEY=sk_...
 APP_PASSWORD=...
 ```
 
@@ -759,7 +817,7 @@ normally.
 
 `npm test` runs the Worker's own tests, then drives the browser features in real
 browsers — Chromium and WebKit — against a stub of the Worker, so no API keys
-are needed and nothing is billed. 44 Worker tests, then 401 assertions per
+are needed and nothing is billed. 68 Worker tests, then 589 assertions per
 engine.
 
 The Worker tests need no browser and take under a second, so they run first: a

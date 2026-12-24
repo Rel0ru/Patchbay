@@ -1,5 +1,8 @@
 // Pruna AI model catalog — single source of truth for both the Worker
-// (allow-list + /api/models) and the browser UI.
+// (allow-list + /api/models) and the browser UI. A2E's entries are in a2e.js,
+// which also describes the field properties only they use.
+import { A2E_MODELS } from "./a2e.js";
+
 //
 // Field schema:
 //   name          API input key
@@ -2325,6 +2328,8 @@ for (const m of XAI_MODELS) m.provider = "xai";
 MODELS.push(...XAI_MODELS);
 // Priced here rather than in the loop above, which runs before this push.
 for (const m of XAI_MODELS) m.price = XAI_PRICING[m.id] || { type: "variable" };
+// Provider and price are set in a2e.js: A2E quotes each run in its own credits.
+MODELS.push(...A2E_MODELS);
 
 // Vision models for the "Describe" button (image -> text). Their inputs differ
 // enough that the Worker builds each payload separately:

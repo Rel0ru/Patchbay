@@ -75,6 +75,17 @@ out, when it was signed under a different password, when it is malformed, and on
 every other route; the old `?pw=` query param no longer being accepted at all;
 and an unknown model id refused by `/api/generate`.
 
+A2E, in the Worker suite, with `fetch` answered in the live API's own shapes: a
+request carrying only declared fields under the names and types the spec gives;
+every catalogue entry well formed and none able to send `minor_suspected_skip`;
+inputs accepted only from A2E's own storage; refusals put in words; each task
+family's result read from its own field; quotes made without an upload; uploads
+under a random name and without the key; and each provider's key sent to that
+provider alone. In the browser: fields swapping with the version, nothing
+uploaded until Generate and the same file not twice, a run the balance cannot
+cover stopped first, limits by version, clips and text shown as what they are,
+and choices read from the account surviving a reopen.
+
 The gallery: a result reaching the strip; the split across the three stores (a
 metadata record with no media and no thumbnail, the media as an `ArrayBuffer`
 under the same id in one store, the thumbnail in another); surviving a reopen;

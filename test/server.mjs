@@ -41,6 +41,10 @@ const TYPES = {
 };
 const MODELS_BY_ID = new Map(MODELS.map((m) => [m.id, m]));
 let uploadCount = 0;
+// A2E: how many files went up, what the last quote asked, and the next answers.
+let a2eUploads = 0;
+let lastQuote = null;
+let a2eQuote = { credits: 10, exact: true, left: 289 };
 let lastGenerate = null;
 let lastDescribe = null;
 // Flipped by the test through /__slow, so a job can be caught mid-flight.
@@ -136,6 +140,29 @@ const server = createServer(async (req, res) => {
     uploadCount++;
     return json(res, { url: `https://files.pruna.ai/stub/${uploadCount}.bin` });
   }
+  if (path === "/api/a2e/upload") {
+    for await (const _ of req) { /* drained */ }
+    a2eUploads++;
+    return json(res, { url: `https://7days-apac.downloadaivideo.com/stub/${a2eUploads}.bin` });
+  }
+  if (path === "/api/a2e/quote") {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    lastQuote = JSON.parse(Buffer.concat(chunks).toString());
+    return json(res, a2eQuote);
+  }
+  if (path === "/api/a2e/options") {
+    const by = url.searchParams.get("by") || "";
+    const name = url.searchParams.get("list");
+    if (name === "avatars") return json(res, { options: [{ value: "0:a1", label: "Ann", image: "/icon-192.png" }, { value: "0:b2", label: "Ben", image: "/icon-192.png" }] });
+    if (name === "voices") return json(res, { options: [{ value: `${by}-1`, label: `First ${by}`, group: "Female" }, { value: `${by}-2`, label: `Second ${by}`, group: "Male" }] });
+    return json(res, { options: [] });
+  }
+  if (path === "/__a2e") {
+    const b = url.searchParams.get("quote");
+    if (b) a2eQuote = JSON.parse(b);
+    return json(res, { a2eUploads, lastQuote });
+  }
   if (path === "/api/generate") {
     const chunks = [];
     for await (const c of req) chunks.push(c);
@@ -150,7 +177,7 @@ const server = createServer(async (req, res) => {
     const spec = MODELS_BY_ID.get(lastGenerate.model);
     // Speech comes back the same way, as an MP3 data: URI. The bytes need not
     // decode: what is under test is where the file goes, not how it sounds.
-    if (spec && spec.kind === "audio") {
+    if (spec && spec.kind === "audio" && spec.provider !== "a2e") {
       return json(res, { status: "succeeded", images: ["data:audio/mpeg;base64," + Buffer.from("ID3stub").toString("base64")] });
     }
     if (spec && (spec.provider === "workers-ai" || (spec.provider === "xai" && !spec.xaiAsync))) {
